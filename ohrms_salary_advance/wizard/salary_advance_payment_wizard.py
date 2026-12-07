@@ -73,13 +73,16 @@ class SalaryAdvancePaymentWizard(models.TransientModel):
         if not payment_vals['partner_id']:
             raise UserError(_('The employee must have a related Work Contact or User configured to register a payment.'))
 
-        payment = self.env['account.payment'].create(payment_vals)
+        payment = self.env['account.payment'].with_company(company).create(payment_vals)
         payment.action_post()
 
         # Link payment to advance
         advance.payment_ids = [(4, payment.id)]
         
-        # Advance state to paid
-        advance.state = 'paid'
+        # Advance state to paid (the wizard itself is restricted to HR and
+        # accounting users by its access rules).
+        if advance.state != 'approved':
+            raise UserError(_('Only approved salary advances can be paid.'))
+        advance.sudo().state = 'paid'
         
         return {'type': 'ir.actions.act_window_close'}

@@ -51,6 +51,9 @@ class HrLeave(models.Model):
                                               'flight expenses.')
     leave_salary = fields.Selection([('0', 'Basic'), ('1', 'Gross')],
                                     string='Leave Salary',
+                                    default=lambda self: self.env[
+                                        'ir.config_parameter'].sudo().get_str(
+                                        'hr_vacation_mngmt.default_leave_salary') or False,
                                     help='Details about leave salary of'
                                          ' employee.')
 
@@ -73,7 +76,8 @@ class HrLeave(models.Model):
     def action_approve(self, check_state=True):
         """This method is used to approve leave requests. If there are pending tasks,
         opens task reassignment; otherwise delegates to super().action_approve."""
-        has_tasks = any(holiday.pending_task_ids for holiday in self)
+        has_tasks = (not self.env.context.get('vacation_tasks_reassigned')
+                     and any(holiday.pending_task_ids for holiday in self))
         if has_tasks:
             if not self.env.user.has_group('hr_holidays.group_hr_holidays_user'):
                 raise UserError(
@@ -84,9 +88,14 @@ class HrLeave(models.Model):
                         _('Leave request must be confirmed ("To Approve") in '
                           'order to approve it.'))
                 if holiday.pending_task_ids and holiday.user_id:
+                    if len(self) > 1:
+                        raise UserError(_(
+                            'The leave request of %s has pending tasks to '
+                            're-assign: approve it on its own.',
+                            holiday.employee_id.name))
                     ctx = dict(self.env.context or {})
                     ctx.update({
-                        'default_leave_req_id': self.id,
+                        'default_leave_req_id': holiday.id,
                     })
                     return {
                         'name': _('Re-Assign Task'),

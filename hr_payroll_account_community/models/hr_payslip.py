@@ -16,8 +16,7 @@
 #
 #############################################################################
 from odoo import api, fields, models, _
-from odoo.exceptions import UserError
-from markupsafe import Markup
+from odoo.exceptions import UserError, ValidationError
 
 
 class HrPayslip(models.Model):
@@ -32,9 +31,12 @@ class HrPayslip(models.Model):
                                  string='Salary Journal',
                                  required=True,
                                  help="Select Salary Journal",
+                                 check_company=True,
+                                 domain="[('type', '=', 'general'), ('company_id', '=', company_id)]",
                                  default=lambda self: self.env[
                                      'account.journal'].search(
-                                     [('type', '=', 'general')],
+                                     [('type', '=', 'general'),
+                                      ('company_id', '=', self.env.company.id)],
                                      limit=1))
     move_id = fields.Many2one('account.move',
                               string='Accounting Entry',
@@ -45,6 +47,18 @@ class HrPayslip(models.Model):
                           help="Automatically checked when the associated journal entry is paid.")
     payment_count = fields.Integer(compute='_compute_payment_count')
 
+    @api.constrains('journal_id', 'company_id')
+    def _check_journal_company(self):
+        """The salary journal must belong to the payslip's company."""
+        for slip in self:
+            if slip.journal_id.company_id and slip.company_id \
+                    and slip.journal_id.company_id != slip.company_id:
+                raise ValidationError(_(
+                    "The salary journal %(journal)s belongs to another "
+                    "company than payslip %(slip)s.",
+                    journal=slip.journal_id.display_name,
+                    slip=slip.display_name))
+
     def _compute_payment_count(self):
         """Compute the total number of payments linked to this payslip."""
         for slip in self:
@@ -53,11 +67,20 @@ class HrPayslip(models.Model):
             else:
                 slip.payment_count = 0
 
-    @api.depends('move_id.payment_state')
+    @api.depends('move_id.state', 'move_id.line_ids.reconciled')
     def _compute_paid(self):
-        """Compute whether the payslip's associated journal entry is marked as paid."""
+        """A payslip is paid when its posted entry's payable lines (the NET
+        salary liability) are fully reconciled with payments.
+
+        ``payment_state`` cannot be used: in Odoo 20 it is only computed for
+        invoices, so it is always 'not_paid' on a payslip's journal entry."""
         for slip in self:
-            slip.paid = slip.move_id and slip.move_id.payment_state in ('paid', 'in_payment', 'reversed') or False
+            move = slip.move_id
+            to_pay = move.line_ids.filtered(
+                lambda l: l.account_id.reconcile and l.credit > 0)
+            slip.paid = bool(
+                move and move.state == 'posted' and to_pay
+                and all(to_pay.mapped('reconciled')))
 
     def action_open_journal_entry(self):
         """Open the corresponding accounting journal entry (move) for this payslip."""
@@ -68,67 +91,6 @@ class HrPayslip(models.Model):
             'res_model': 'account.move',
             'view_mode': 'form',
             'res_id': self.move_id.id,
-        }
-
-    def action_register_payment(self):
-        """Register a payment for the net wage of this payslip in the accounting ledger."""
-        self.ensure_one()
-        
-        if not self.move_id or self.move_id.state != 'posted':
-            raise UserError(_("You can only register payment for posted journal entries."))
-            
-        journal = self.env['account.journal'].search([
-            ('type', 'in', ('bank', 'cash')),
-            ('company_id', '=', self.company_id.id)
-        ], limit=1)
-        
-        if not journal:
-            raise UserError(_("Please configure a Bank or Cash journal for the company '%s' to register a payment.") % self.company_id.name)
-            
-        payment_method_line = journal.outbound_payment_method_line_ids.filtered(lambda m: m.code == 'manual')
-        if not payment_method_line and journal.outbound_payment_method_line_ids:
-            payment_method_line = journal.outbound_payment_method_line_ids[0]
-        
-        payment = self.env['account.payment'].with_company(self.company_id).create({
-            'payment_type': 'outbound',
-            'partner_type': 'supplier',
-            'partner_id': self.employee_id.work_contact_id.id,
-            'amount': self.net_wage,
-            'memo': self.number,
-            'company_id': self.company_id.id,
-            'journal_id': journal.id,
-            'payment_method_line_id': payment_method_line.id if payment_method_line else False,
-        })
-        
-        # Post the payment to move it to 'in_process'
-        payment.action_post()
-        
-        # Reconcile the payment with the payslip's payable line
-        payable_lines = self.move_id.line_ids.filtered(
-            lambda l: l.account_id.account_type in ('liability_payable', 'asset_receivable') 
-            and not l.reconciled and l.credit > 0
-        )
-        
-        for line in payable_lines:
-            payment_lines = payment.move_id.line_ids.filtered(
-                lambda l: l.account_id == line.account_id and not l.reconciled
-            )
-            if payment_lines:
-                (line + payment_lines).reconcile()
-                break
-        
-        # Post message in payment chatter linking back to the payslip
-        body = Markup(_("This payment has been created from: <a href=# data-oe-model=hr.payslip data-oe-id=%d>%s</a>")) % (self.id, self.name)
-        payment.message_post(body=body)
-        
-
-        
-        return {
-            'name': _('Payment'),
-            'type': 'ir.actions.act_window',
-            'res_model': 'account.payment',
-            'view_mode': 'form',
-            'res_id': payment.id,
         }
 
     def action_open_payment_wizard(self):
@@ -162,10 +124,22 @@ class HrPayslip(models.Model):
     def create(self, vals_list):
         """Override create to inject the default journal from context into the payslip."""
         journal_id = self.env.context.get('journal_id')
-        if journal_id:
-            for vals in vals_list:
+        for vals in vals_list:
+            if journal_id:
                 vals['journal_id'] = journal_id
-
+            elif not vals.get('journal_id'):
+                # The field default uses env.company; take the salary
+                # journal of the payslip's own company instead.
+                company = self.env['res.company'].browse(
+                    vals.get('company_id')) if vals.get('company_id') else \
+                    self.env['hr.employee'].browse(
+                        vals.get('employee_id')).sudo().company_id
+                if company and company != self.env.company:
+                    journal = self.env['account.journal'].sudo().search([
+                        ('type', '=', 'general'),
+                        ('company_id', '=', company.id)], limit=1)
+                    if journal:
+                        vals['journal_id'] = journal.id
         return super().create(vals_list)
 
     @api.onchange('contract_id')
@@ -176,10 +150,11 @@ class HrPayslip(models.Model):
             sets the 'journal_id' field based on the 'contract_id's journal or
             the default journal if no contract is selected."""
         super(HrPayslip, self).onchange_contract_id()
-        self.journal_id = self.contract_id.journal_id.id or (
-                not self.contract_id and
-                self.default_get(['journal_id']).get('journal_id')
-        )
+        # Keep the current journal when the version has none of its own
+        # (previously this cleared the required field).
+        self.journal_id = (self.contract_id.journal_id
+                           or self.journal_id
+                           or self.default_get(['journal_id']).get('journal_id'))
 
     def action_payslip_cancel(self):
         """Cancel the payroll slip and associated accounting entries.This
@@ -187,9 +162,16 @@ class HrPayslip(models.Model):
         accounting entries (moves). If a move is in the 'posted' state, it is
         first uncanceled, then all moves are unlinked. Finally, the method
         calls the parent class's action_payslip_cancel method."""
+        if any(slip.paid for slip in self):
+            raise UserError(_("A paid payslip cannot be cancelled: reverse its payment first."))
         moves = self.mapped('move_id')
-        moves.filtered(lambda x: x.state == 'posted').button_cancel()
-        moves.unlink()
+        posted = moves.filtered(lambda m: m.state == 'posted')
+        # Keep the audit trail: reverse posted entries instead of deleting them.
+        if posted:
+            # sudo: payroll users need no accounting rights; access to the
+            # payslip itself has been checked by the ORM.
+            posted.sudo()._reverse_moves(cancel=True)
+        (moves - posted).sudo().unlink()
         return super(HrPayslip, self).action_payslip_cancel()
 
     def _get_salary_rule_move_lines(self, line, amount):
@@ -217,7 +199,6 @@ class HrPayslip(models.Model):
                 'date': self.date or self.date_to,
                 'debit': amount > 0.0 and amount or 0.0,
                 'credit': amount < 0.0 and -amount or 0.0,
-                'tax_line_id': line.salary_rule_id.account_tax_id.id,
             }))
         if credit_account_id:
             res.append((0, 0, {
@@ -228,7 +209,6 @@ class HrPayslip(models.Model):
                 'date': self.date or self.date_to,
                 'debit': amount < 0.0 and -amount or 0.0,
                 'credit': amount > 0.0 and amount or 0.0,
-                'tax_line_id': line.salary_rule_id.account_tax_id.id,
             }))
         return res
 
@@ -250,12 +230,13 @@ class HrPayslip(models.Model):
                 'journal_id': slip.journal_id.id,
                 'date': slip.date or slip.date_to,
             }
+            has_amount = False
             for line in slip.details_by_salary_rule_category_ids:
                 amount = slip.company_id.currency_id.round(
                     slip.credit_note and -line.total or line.total)
                 if slip.company_id.currency_id.is_zero(amount):
                     continue
-                
+                has_amount = True
                 rule_lines = slip._get_salary_rule_move_lines(line, amount)
                 for rule_line in rule_lines:
                     line_ids.append(rule_line)
@@ -298,14 +279,21 @@ class HrPayslip(models.Model):
                     'credit': 0.0,
                 })
                 line_ids.append(adjust_debit)
+            if not has_amount:
+                # Every line is zero: there is nothing to account for.
+                continue
             move_dict['line_ids'] = line_ids
-            move = self.env['account.move'].create(move_dict)
+            # sudo: payroll users need no accounting rights to post the
+            # salary entry of a payslip they are allowed to confirm.
+            move = self.env['account.move'].sudo().with_company(
+                slip.company_id).create(move_dict)
             slip.write({'move_id': move.id, 'date': slip.date or slip.date_to})
             if not move.line_ids:
                 raise UserError(
                     _("As you installed the payroll accounting module you have"
                       " to choose Debit and Credit account for at least one "
                       "salary rule in the chosen Salary Structure."))
+            move.action_post()
         return res
 
 class AccountPayment(models.Model):

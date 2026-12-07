@@ -17,7 +17,7 @@
 #############################################################################
 {
     'name': "Open HRMS GOSI",
-    'version': '20.0.1.0.0',
+    'version': '20.0.1.0.1',
     'category': 'Human Resources',
     'summary': """GOSI Contribution for Saudi Government""",
     'description': """GOSI Contribution for Saudi Government From Employee and 

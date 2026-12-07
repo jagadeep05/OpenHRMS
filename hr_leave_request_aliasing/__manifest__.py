@@ -17,7 +17,7 @@
 #############################################################################
 {
     'name': 'Open HRMS Leave Request Aliasing',
-    'version': '20.0.1.0.0',
+    'version': '20.0.1.0.1',
     'category': 'Human Resources',
     'summary': """Automated Leave Request generation from incoming emails.""",
     'description': """This module simplifies leave request creation by

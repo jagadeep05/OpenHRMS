@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="UTF-8" ?>
-<odoo>
-    <!--    Schedule Job for Attendance downloading-->
+<odoo noupdate="1">
+    <!--    Schedule Job for Attendance downloading. Inactive until
+            "Schedule Downloads" is enabled in the settings.-->
     <record id="ir_cron_schedule_attendance_action" model="ir.cron">
         <field name="name">Schedule Attendance Downloading</field>
         <field name="model_id" ref="model_biometric_device_details"/>
@@ -8,5 +9,6 @@
         <field name="code">model.schedule_attendance()</field>
         <field name="interval_number">1</field>
         <field name="interval_type">days</field>
+        <field name="active" eval="False"/>
     </record>
 </odoo>

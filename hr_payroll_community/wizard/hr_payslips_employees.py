@@ -82,9 +82,12 @@ class HrPayslipEmployees(models.TransientModel):
                 res["structure_id"] = struct_id
 
             # Search contracts and create the un-ticked checkbox lines
-            contracts = self.env["hr.version"].search(domain)
+            # structure_type_id is restricted to HR managers in Odoo 20, so
+            # search with sudo but keep the user's allowed companies.
+            domain += [("company_id", "in", self.env.companies.ids)]
+            contracts = self.env["hr.version"].sudo().search(domain)
             lines = []
-            for emp in contracts.mapped("employee_id"):
+            for emp in contracts.mapped("employee_id").with_env(self.env):
                 lines.append(
                     (
                         0,

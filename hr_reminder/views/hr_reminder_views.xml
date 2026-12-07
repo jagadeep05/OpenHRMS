@@ -60,6 +60,6 @@
 
     <!--Menu item for the HR Reminder action-->
     <menuitem name="Reminders" id="hr_reminder_menu"
-              web_icon="hr_reminder,static/description/icon.png"
+              web_icon="hr_reminder,static/src/img/app_icon.png"
               action="hr_reminder_action" sequence="8"/>
 </odoo>

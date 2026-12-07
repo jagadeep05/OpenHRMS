@@ -17,7 +17,7 @@
 #############################################################################
 {
     'name': 'Open HRMS Overtime',
-    'version': '20.0.1.0.0',
+    'version': '20.0.1.0.1',
     'category': 'Human Resources',
     'summary': 'Manage employee overtime efficiently by tracking and analyzing.',
     'description': """This module provides a solution for streamline and 

@@ -522,3 +522,17 @@ class TestHistoryEmployee(TransactionCase):
 
         timeline = self.env['hr.employee'].get_employee_history_timeline(emp3.id)
         self.assertTrue(timeline)
+
+    def test_09_timeline_other_company_denied(self):
+        """An HR officer can't read the history of another company's employee."""
+        from odoo.exceptions import AccessError
+        company_b = self.env['res.company'].create({'name': 'History Company B'})
+        emp_b = self.env['hr.employee'].create({
+            'name': 'Company B Employee',
+            'company_id': company_b.id,
+        })
+        officer = self.user_officer
+        self.assertNotIn(company_b, officer.company_ids)
+        with self.assertRaises(AccessError):
+            self.env['hr.employee'].with_user(officer) \
+                .get_employee_history_timeline(emp_b.id)

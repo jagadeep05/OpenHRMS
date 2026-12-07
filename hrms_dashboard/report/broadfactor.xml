@@ -15,7 +15,6 @@
                             </tr>
                         </thead>
                         <tbody>
-                            <t t-log="lines,'Anjana---------------1'"/>
                             <tr t-foreach="lines" t-as="line">
                                 <t t-if="line['broad_factor']">
                                     <t t-set="broad_factor" t-value="line['broad_factor']"/>
@@ -24,11 +23,11 @@
                                     <t t-set="broad_factor" t-value="0"/>
                                 </t>
                                 <td>
-                                    <span t-esc="line['name']"/>
+                                    <span t-out="line['name']"/>
                                 </td>
                                 <td></td>
                                 <td class="text-right">
-                                    <span t-esc="broad_factor"/>
+                                    <span t-out="broad_factor"/>
                                 </td>
                             </tr>
                         </tbody>

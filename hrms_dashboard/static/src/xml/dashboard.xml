@@ -198,8 +198,11 @@
                         <div style="position: relative;">
                             <div class="profile-dropdown-wrapper" style="display: flex; align-items: center; gap: 10px; cursor: pointer;" t-on-click="this.toggleProfileDropdown">
                                 <div class="top-bar-avatar">
-                                    <span class="initials">
-                                        <t t-if="this.state.login_employee"><t t-out="this.state.login_employee['name'].substring(0, 2).toUpperCase()"/></t>
+                                    <img t-if="this.state.login_employee and this.state.login_employee['image_1920']"
+                                         t-att-src="'data:image/png;base64,' + this.state.login_employee['image_1920']"
+                                         alt="" style="width: 100%; height: 100%; border-radius: 50%; object-fit: cover;"/>
+                                    <span t-else="" class="initials">
+                                        <t t-if="this.state.login_employee"><t t-out="this.state.login_employee['name'].split(' ').map((w) => w[0]).join('').substring(0, 2).toUpperCase()"/></t>
                                     </span>
                                 </div>
                                 <i class="oi" data-icon="expand_more" style="color: #64748B; font-size: 16px;"/>
@@ -211,8 +214,11 @@
                                 <div class="profile-dropdown-menu">
                                     <div class="profile-menu-header">
                                         <div class="top-bar-avatar" style="width: 36px !important; height: 36px !important; position: relative;">
-                                            <span class="initials" style="font-size: 14px;">
-                                                <t t-if="this.state.login_employee"><t t-out="this.state.login_employee['name'].substring(0, 2).toUpperCase()"/></t>
+                                            <img t-if="this.state.login_employee and this.state.login_employee['image_1920']"
+                                                 t-att-src="'data:image/png;base64,' + this.state.login_employee['image_1920']"
+                                                 alt="" style="width: 100%; height: 100%; border-radius: 50%; object-fit: cover;"/>
+                                            <span t-else="" class="initials" style="font-size: 14px;">
+                                                <t t-if="this.state.login_employee"><t t-out="this.state.login_employee['name'].split(' ').map((w) => w[0]).join('').substring(0, 2).toUpperCase()"/></t>
                                             </span>
                                             <div class="status-dot-green"></div>
                                         </div>

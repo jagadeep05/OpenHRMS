@@ -264,6 +264,8 @@ class TestAttendanceRegularization(TransactionCase):
         ], limit=1)
         self.assertTrue(attendance, "An hr.attendance record must be created with regularization=True")
         self.assertTrue(attendance.regularization)
+        self.assertEqual(attendance.state, 'validated',
+                         "An approved regularization must not wait for a second validation")
 
     def test_06_reg_categories_crud(self):
         """Test categories model creation, reading, and rec_name."""

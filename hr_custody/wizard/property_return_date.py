@@ -15,8 +15,8 @@
 #    GNU LESSER GENERAL PUBLIC LICENSE (LGPL v3) for more details.
 #
 #############################################################################
-from odoo import api, fields, models
-from odoo.exceptions import ValidationError
+from odoo import _, api, fields, models
+from odoo.exceptions import UserError, ValidationError
 
 
 class PropertyReturnDate(models.TransientModel):
@@ -30,7 +30,7 @@ class PropertyReturnDate(models.TransientModel):
     @api.constrains('returned_date')
     def validate_return_date(self):
         """The function used to validate the return date"""
-        custody_id = self._context.get('custody_id')
+        custody_id = self.env.context.get('custody_id')
         if custody_id:
             custody_obj = self.env['hr.custody'].browse(custody_id)
             if custody_obj and custody_obj.date_request:
@@ -40,8 +40,15 @@ class PropertyReturnDate(models.TransientModel):
     def action_proceed(self):
         """The function used to proceed
         with the renewal process for the associated custody."""
-        custody_obj = self.env['hr.custody'].search(
-            [('id', '=', self._context.get('custody_id'))])
-        custody_obj.write({'is_renew_return_date': True,
-                           'renew_date': self.returned_date,
-                           'state': 'to_approve'})
+        custody_obj = self.env['hr.custody'].browse(
+            self.env.context.get('custody_id')).exists()
+        if not custody_obj:
+            return
+        # Requesting a renewal is allowed on custodies the user can edit;
+        # the state change itself is done with sudo after that check.
+        custody_obj.check_access('write')
+        if custody_obj.state != 'approved':
+            raise UserError(_("Only approved custodies can be renewed."))
+        custody_obj.sudo().write({'is_renew_return_date': True,
+                                  'renew_date': self.returned_date,
+                                  'state': 'to_approve'})

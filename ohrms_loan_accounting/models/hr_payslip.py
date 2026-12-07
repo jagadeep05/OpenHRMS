@@ -15,8 +15,6 @@
 #    GNU LESSER GENERAL PUBLIC LICENSE (LGPL v3) for more details.
 #
 #############################################################################
-import babel
-from datetime import datetime, time
 from odoo.exceptions import UserError
 from odoo import fields, models, _
 
@@ -43,19 +41,14 @@ class HrPayslipAcc(models.Model):
     _inherit = 'hr.payslip'
 
     def action_payslip_done(self):
-        """Calculate the dates, mark loan lines as paid, and map accounting entries."""
-        for slip in self:
+        """Refuse payslips whose loan deduction makes the net pay negative.
+
+        The installments themselves are marked paid by ``ohrms_loan``; their
+        recovery is booked in the payslip's own journal entry (see
+        ``_get_salary_rule_move_lines``), so no separate move is posted."""
+        for slip in self.filtered(lambda s: not s.credit_note):
             if slip.net_wage < 0:
                 raise UserError(_("The Net Salary for %s is negative. The loan deduction exceeds the available salary. Please reduce the loan installment amount on the payslip.") % slip.employee_id.name)
-                
-            for line in slip.input_line_ids:
-                date_from = slip.date_from
-                tym = datetime.combine(fields.Date.from_string(date_from), time.min)
-                locale = self.env.context.get('lang') or 'en_US'
-                month = str(babel.dates.format_date(date=tym, format='MMMM-y', locale=locale))
-                if line.loan_line_id:
-                    line.loan_line_id.with_context(is_payslip=True).action_paid_amount(month)
-                    
         return super(HrPayslipAcc, self).action_payslip_done()
 
     def _get_salary_rule_move_lines(self, line, amount):
@@ -75,60 +68,60 @@ class HrPayslipAcc(models.Model):
             is_loan = True
             
         if is_loan:
-            loan_inputs = self.input_line_ids.filtered(lambda l: l.loan_line_id)
-            if not loan_inputs or not res:
+            installments = self._get_loan_lines()
+            if not installments or not res:
                 return res
-                
-            clearing_account_id = res[0][2]['account_id']
-            
+
             new_lines = []
             currency = self.company_id.currency_id or self.env.company.currency_id
-            
+
+            # A refund (credit note) reverses the recovery: debit instead.
+            refund = bool(self.credit_note)
             target_total = abs(amount)
             current_total = 0.0
-            
-            for i, input_line in enumerate(loan_inputs):
-                loan = input_line.loan_line_id.loan_id
-                principal = currency.round(input_line.loan_line_id.principal_amount)
-                interest = currency.round(input_line.loan_line_id.interest_amount)
-                
-                # Absorb penny rounding differences into the final principal amount 
+
+            for i, installment in enumerate(installments):
+                loan = installment.loan_id
+                principal = currency.round(installment.principal_amount)
+                interest = currency.round(installment.interest_amount)
+
+                # Absorb penny rounding differences into the final principal amount
                 # so the generated credits exactly match the payslip deduction amount
-                if i == len(loan_inputs) - 1:
+                if i == len(installments) - 1:
                     remaining = target_total - current_total
                     diff = remaining - (principal + interest)
                     if abs(diff) < 1.0:
                         principal += diff
-                        
+
                 current_total += principal + interest
-                
-                # Option B: Doublet Approach (No clearing debit)
-                # We do not generate a Debit to Salary Payable because the core Net Salary rule 
-                # evaluates to the net amount, inherently providing the necessary balance.
-                
+
+                # Doublet approach (no clearing debit): the NET rule already
+                # provides the balancing amount.
+                common = {
+                    'partner_id': res[0][2]['partner_id'],
+                    'journal_id': res[0][2]['journal_id'],
+                    'date': res[0][2]['date'],
+                }
+
+                def _side(value):
+                    return {'debit': value, 'credit': 0.0} if refund \
+                        else {'debit': 0.0, 'credit': value}
+
                 if principal > 0:
-                    new_lines.append((0, 0, {
-                        'name': f"{line.name} ({loan.name}) Principal Recovery",
-                        'partner_id': res[0][2]['partner_id'],
-                        'account_id': loan.loan_receivable_account_id.id,
-                        'journal_id': res[0][2]['journal_id'],
-                        'date': res[0][2]['date'],
-                        'debit': 0.0,
-                        'credit': principal,
-                        'tax_line_id': res[0][2]['tax_line_id'],
-                    }))
+                    new_lines.append((0, 0, dict(
+                        common,
+                        name=f"{line.name} ({loan.name}) Principal Recovery",
+                        account_id=loan.loan_receivable_account_id.id,
+                        **_side(principal),
+                    )))
                 if interest > 0:
                     if not loan.interest_income_account_id:
                         raise UserError(_("Interest Income Account must be configured on loan %s") % loan.name)
-                    new_lines.append((0, 0, {
-                        'name': f"{line.name} ({loan.name}) Interest Recovery",
-                        'partner_id': res[0][2]['partner_id'],
-                        'account_id': loan.interest_income_account_id.id,
-                        'journal_id': res[0][2]['journal_id'],
-                        'date': res[0][2]['date'],
-                        'debit': 0.0,
-                        'credit': interest,
-                        'tax_line_id': res[0][2]['tax_line_id'],
-                    }))
+                    new_lines.append((0, 0, dict(
+                        common,
+                        name=f"{line.name} ({loan.name}) Interest Recovery",
+                        account_id=loan.interest_income_account_id.id,
+                        **_side(interest),
+                    )))
             return new_lines
         return res

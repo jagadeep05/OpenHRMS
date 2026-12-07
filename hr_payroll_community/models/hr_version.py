@@ -15,7 +15,7 @@
 #    GNU LESSER GENERAL PUBLIC LICENSE (LGPL v3) for more details.
 #
 #############################################################################
-from odoo import fields, models
+from odoo import api, fields, models
 
 
 class HrContract(models.Model):
@@ -54,6 +54,15 @@ class HrContract(models.Model):
     meal_allowance = fields.Monetary(help="Meal allowance")
     medical_allowance = fields.Monetary(help="Medical allowance")
     other_allowance = fields.Monetary(help="Other allowances")
+
+    @api.model
+    def _get_whitelist_fields_from_template(self):
+        """Copy the payroll fields from a contract template to the
+        employee's version, like core does for wage and structure type."""
+        return super()._get_whitelist_fields_from_template() + [
+            "struct_id", "schedule_pay", "hra", "da", "travel_allowance",
+            "meal_allowance", "medical_allowance", "other_allowance",
+        ]
 
     def get_all_structures(self):
         """

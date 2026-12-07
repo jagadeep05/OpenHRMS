@@ -216,7 +216,7 @@
     <!-- Root menu item for Resignation -->
     <menuitem id="hr_resignation_menu_root" name="Resignation"
               groups="base.group_user"
-              web_icon="hr_resignation,static/description/icon.png"
+              web_icon="hr_resignation,static/src/img/app_icon.png"
               sequence="21"/>
     <!-- Menu item for Resignation Request -->
     <menuitem id="hr_resignation_menu_request"

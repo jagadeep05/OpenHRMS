@@ -17,7 +17,7 @@
 #############################################################################
 {
     'name': 'Open HRMS Employee Documents Expiry',
-    'version': '20.0.1.0.0',
+    'version': '20.0.1.0.1',
     'category': 'Human Resources',
     'summary': """Manages Employee Documents With Expiry Notifications.""",
     'description': """OH Addon: Manages Employee Related Documents with Expiry
@@ -36,9 +36,12 @@
     'data': [
         'security/ir.access.csv',
         'data/ir_sequence_data.xml',
+        'data/mail_activity_type_data.xml',
+        'data/mail_template_data.xml',
         'data/ir_cron_data.xml',
         'wizard/document_renew_wizard_views.xml',
         'views/document_type_views.xml',
+        'views/hr_document_views.xml',
         'views/hr_employee_document_history_views.xml',
         'views/hr_employee_document_views.xml',
     ],

@@ -41,26 +41,32 @@
         <record id="HRA" model="hr.salary.rule.category">
             <field name="name">House Rent Allowance</field>
             <field name="code">HRA</field>
+            <field name="parent_id" ref="hr_payroll_community.ALW"/>
         </record>
          <record id="DA" model="hr.salary.rule.category">
             <field name="name">Dearness Allowance</field>
             <field name="code">DA</field>
+            <field name="parent_id" ref="hr_payroll_community.ALW"/>
         </record>
          <record id="Travel" model="hr.salary.rule.category">
             <field name="name">Travel Allowance</field>
             <field name="code">Travel</field>
+            <field name="parent_id" ref="hr_payroll_community.ALW"/>
         </record>
          <record id="Meal" model="hr.salary.rule.category">
             <field name="name">Meal Allowance</field>
             <field name="code">Meal</field>
+            <field name="parent_id" ref="hr_payroll_community.ALW"/>
         </record>
         <record id="Medical" model="hr.salary.rule.category">
             <field name="name">Medical Allowance</field>
             <field name="code">Medical</field>
+            <field name="parent_id" ref="hr_payroll_community.ALW"/>
         </record>
         <record id="Other" model="hr.salary.rule.category">
             <field name="name">Other Allowance</field>
             <field name="code">Other</field>
+            <field name="parent_id" ref="hr_payroll_community.ALW"/>
         </record>
         <record id="hr_rule_basic" model="hr.salary.rule">
             <field name="name">Basic Salary</field>

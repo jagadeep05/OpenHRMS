@@ -16,7 +16,7 @@
 #
 #############################################################################
 from odoo import api, fields, models, _
-from odoo.exceptions import ValidationError
+from odoo.exceptions import AccessError, ValidationError
 
 class HrAnnouncementCategory(models.Model):
     """ Model representing Announcement Categories """
@@ -52,14 +52,13 @@ class HrAnnouncement(models.Model):
     ], string='Priority', default='1', tracking=True)
     category_id = fields.Many2one('hr.announcement.category', string="Category")
     requested_date = fields.Date(string='Requested Date',
-                                 default=fields.Datetime.now().
-                                 strftime('%Y-%m-%d'),
+                                 default=fields.Date.context_today,
                                  help="Create date of record")
     attachment_id = fields.Many2many(
         'ir.attachment', 'doc_warning_rel', 'doc_id', 'attach_id4',
         string="Attachment", help='Attach copy of your document')
     company_id = fields.Many2one('res.company', string='Company',
-                                 default=lambda self: self.env.user.company_id,
+                                 default=lambda self: self.env.company,
                                  readonly=True, help="Login user Company")
     is_announcement = fields.Boolean(string='Is general Announcement?',
                                      help="Enable, if this is a "
@@ -90,9 +89,9 @@ class HrAnnouncement(models.Model):
                                          "who is authorized "
                                          "to view this announcements.")
     announcement = fields.Html(string='Letter', help="Announcement message")
-    date_start = fields.Date(string='Start Date', default=fields.Date.today(),
+    date_start = fields.Date(string='Start Date', default=fields.Date.context_today,
                              required=True, help="Start date of announcement")
-    date_end = fields.Date(string='End Date', default=fields.Date.today(),
+    date_end = fields.Date(string='End Date', default=fields.Date.context_today,
                            required=True, help="End date of announcement")
     acknowledged_employee_ids = fields.Many2many(
         'hr.employee', 'announcement_employee_ack_rel',
@@ -137,15 +136,10 @@ class HrAnnouncement(models.Model):
         if self.state in ['draft', 'to_approve'] and self.date_start and self.date_start < fields.Date.today():
             raise ValidationError(_("The Start Date cannot be set in the past."))
 
-    @api.model
+    @api.model_create_multi
     def create(self, vals_list):
         """ Create method for HrAnnouncement model, adding sequence
         number to announcements. """
-
-        # Ensure we always have a list of dicts
-        if isinstance(vals_list, dict):
-            vals_list = [vals_list]
-
         for vals in vals_list:
             if vals.get('is_announcement'):
                 vals['name'] = self.env['ir.sequence'].next_by_code(
@@ -158,6 +152,8 @@ class HrAnnouncement(models.Model):
 
     def write(self, vals):
         """ Override write to handle sequence regeneration if is_announcement changes """
+        if vals.get('state') not in (None, 'to_approve') and not self._is_announcement_manager():
+            raise AccessError(_("Only HR managers can approve, reject or expire announcements."))
         res = super(HrAnnouncement, self).write(vals)
         if 'is_announcement' in vals:
             for record in self:
@@ -171,12 +167,19 @@ class HrAnnouncement(models.Model):
                     super(HrAnnouncement, record).write({'name': new_name})
         return res
 
+    def _is_announcement_manager(self):
+        return self.env.su or self.env.user.has_group('hr.group_hr_manager')
+
     def action_reject_announcement(self):
         """ Refuse button action """
+        if not self._is_announcement_manager():
+            raise AccessError(_("Only HR managers can reject announcements."))
         self.state = 'rejected'
 
     def action_approve_announcement(self):
         """ Approve button action and send email """
+        if not self._is_announcement_manager():
+            raise AccessError(_("Only HR managers can approve announcements."))
         self.state = 'approved'
         for announcement in self:
             template = self.env.ref('hr_reward_warning.mail_template_hr_announcement', raise_if_not_found=False)

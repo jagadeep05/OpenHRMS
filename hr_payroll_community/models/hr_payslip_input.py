@@ -52,13 +52,14 @@ class HrPayslipInput(models.Model):
     date_from = fields.Date(
         help="Starting date for the input line.",
         required=True,
-        default=lambda self: fields.Date.today().replace(day=1),
+        default=lambda self: fields.Date.context_today(self).replace(day=1),
     )
     date_to = fields.Date(
         help="Ending date for the input line.",
         required=True,
         default=lambda self: (
-            fields.Date.today() + relativedelta(months=1, day=1, days=-1)
+            fields.Date.context_today(self)
+            + relativedelta(months=1, day=1, days=-1)
         ),
     )
     amount = fields.Float(

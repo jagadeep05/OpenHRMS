@@ -17,7 +17,7 @@
 #############################################################################
 {
     'name': 'Open HRMS Legal Actions',
-    'version': '20.0.1.0.0',
+    'version': '20.0.1.0.1',
     'category': 'Human Resources',
     'summary': """Helps to streamline and manage Legal actions effectively.""",
     'description': """Empowering seamless legal operations, this module 
@@ -40,7 +40,7 @@
     ],
     'demo': ['demo/oh_hr_lawsuit_management_demo.xml'],
     'images': ['static/description/banner.jpg'],
-    'license': 'AGPL-3',
+    'license': 'LGPL-3',
     'installable': True,
     'auto_install': False,
     'application': False,

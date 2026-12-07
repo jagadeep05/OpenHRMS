@@ -9,19 +9,23 @@
             <form>
                 <header>
                     <button name="action_start_appraisal"
+                            groups="oh_appraisal.oh_appraisal_group_manager"
                             string="Start Appraisal And Send Forms"
                             class="oe_highlight" type="object"
                             invisible="check_sent == True or check_done == True or check_cancel == True"
                     />
                     <button name="action_done" string="Done"
+                            groups="oh_appraisal.oh_appraisal_group_manager"
                             class="oe_highlight" type="object"
                             invisible="check_done == True or check_draft == True or check_cancel == True"
                     />
                     <button name="action_set_draft" string="Set To Draft"
+                            groups="oh_appraisal.oh_appraisal_group_manager"
                             class="oe_highlight" type="object"
                             invisible="check_done == True or check_draft == True or check_cancel == True"
                     />
                     <button name="action_cancel" string="Cancel"
+                            groups="oh_appraisal.oh_appraisal_group_manager"
                             class="oe_highlight" type="object"
                             invisible="check_done == True or check_draft == True or check_cancel == True"
                     />
@@ -82,12 +86,14 @@
                                            invisible="hr_manager == False"
                                            readonly="check_draft != True" />
                                     <field name="manager_survey_id"
+                                           context="{'default_survey_type': 'appraisal'}"
                                            required="hr_manager == True"
                                            invisible="hr_manager == False"
                                            readonly="check_draft != True"/>
                                     <field name="hr_emp"
                                            readonly="check_draft != True"/>
                                     <field name="emp_survey_id"
+                                           context="{'default_survey_type': 'appraisal'}"
                                            required="hr_emp == True"
                                            invisible="hr_emp == False"
                                            readonly="check_draft != True"/>
@@ -101,6 +107,7 @@
                                            invisible="hr_collaborator == False"
                                            readonly="check_draft != True"/>
                                     <field name="collaborator_survey_id"
+                                           context="{'default_survey_type': 'appraisal'}"
                                            required="hr_collaborator == True"
                                            invisible="hr_collaborator == False"
                                            readonly="check_draft != True"/>
@@ -112,6 +119,7 @@
                                            invisible="hr_colleague == False"
                                            readonly="check_draft != True"/>
                                     <field name="colleague_survey_id"
+                                           context="{'default_survey_type': 'appraisal'}"
                                            invisible="hr_colleague == False"
                                            required="hr_colleague == True"
                                            readonly="check_draft != True"/>

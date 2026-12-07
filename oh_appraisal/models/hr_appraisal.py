@@ -15,8 +15,12 @@
 #    GNU LESSER GENERAL PUBLIC LICENSE (LGPL v3) for more details.
 #
 #############################################################################
+from datetime import datetime, time
+
+import pytz
+
 from odoo import api, fields, models, _
-from odoo.exceptions import ValidationError
+from odoo.exceptions import AccessError, ValidationError
 
 
 class HrAppraisal(models.Model):
@@ -82,7 +86,7 @@ class HrAppraisal(models.Model):
         help="Whether the manager needs to attend the survey"
     )
     hr_emp = fields.Boolean(
-        string="Employee",
+        string="Employee Survey",
         default=False,
         help="Whether the employee needs to attend the survey"
     )
@@ -117,21 +121,25 @@ class HrAppraisal(models.Model):
     manager_survey_id = fields.Many2one(
         'survey.survey',
         string="Select Managers Opinion Form",
+        domain="[('survey_type', '=', 'appraisal')]",
         help="Survey template to send to the manager"
     )
     emp_survey_id = fields.Many2one(
         'survey.survey',
         string="Select Appraisal Form",
+        domain="[('survey_type', '=', 'appraisal')]",
         help="Survey template to send to the employee"
     )
     collaborator_survey_id = fields.Many2one(
         'survey.survey',
         string="Select Collaborator Opinion Form",
+        domain="[('survey_type', '=', 'appraisal')]",
         help="Survey template to send to the collaborator"
     )
     colleague_survey_id = fields.Many2one(
         'survey.survey',
         string="Select Colleague Opinion Form",
+        domain="[('survey_type', '=', 'appraisal')]",
         help="Survey template to send to the colleague"
     )
     response_id = fields.Many2one(
@@ -280,43 +288,62 @@ class HrAppraisal(models.Model):
     # ACTION & BUSINESS METHODS
     # -------------------------------------------------------------------------
 
+    def _check_appraisal_manager(self):
+        """Server-side guard: view buttons alone don't stop RPC calls."""
+        if not (self.env.su or self.env.user.has_group(
+                'oh_appraisal.oh_appraisal_group_manager')):
+            raise AccessError(_("Only appraisal managers can change the stage of an appraisal."))
+
+    def _get_answer_deadline(self):
+        """End of the deadline day in the appraisal owner's timezone, as a
+        naive UTC datetime (survey.user_input.deadline is a Datetime)."""
+        self.ensure_one()
+        if not self.appraisal_deadline:
+            return False
+        tz = pytz.timezone(self.env.user.tz or self.employee_id.sudo().tz or 'UTC')
+        local_end = tz.localize(datetime.combine(self.appraisal_deadline, time(23, 59, 59)))
+        return local_end.astimezone(pytz.utc).replace(tzinfo=None)
+
+    def _close_open_answers(self):
+        """Stop reviewers from answering once the appraisal is closed."""
+        answers = self.env['survey.user_input'].sudo().search([
+            ('appraisal_id', 'in', self.ids), ('state', '!=', 'done')])
+        answers.write({'deadline': fields.Datetime.now()})
+
     def action_start_appraisal(self):
         """Start the appraisal by sending email invitations and survey links to reviewers."""
         self.ensure_one()
+        self._check_appraisal_manager()
+        template = self.env.ref('oh_appraisal.mail_template_appraisal_invitation')
+        deadline = self._get_answer_deadline()
         send_count = 0
         appraisal_reviewers_list = self.fetch_appraisal_reviewer()
         baseurl = self.env['ir.config_parameter'].sudo().get_str('web.base.url')
         for appraisal_reviewers, survey_id in appraisal_reviewers_list:
-            for reviewers in appraisal_reviewers:
+            # sudo: appraisal managers needn't be HR officers, and only the
+            # reviewer's name, work email and user are read here.
+            for reviewers in appraisal_reviewers.sudo():
+                if not reviewers.work_email:
+                    self.message_post(body=_(
+                        "%s has no work email: no appraisal form was sent.",
+                        reviewers.name))
+                    continue
                 partner = reviewers.user_id.partner_id if reviewers.user_id else False
                 response = survey_id.sudo()._create_answer(
                     survey_id=survey_id.id,
-                    deadline=self.appraisal_deadline,
+                    deadline=deadline,
                     partner=partner,
                     email=reviewers.work_email,
                     appraisal_id=self.id
                 )
-                url = response.get_start_url()
-                reviewer_name = reviewers.name or ''
-                employee_name = self.employee_id.name or ''
-                mail_content = (
-                    f"Dear {reviewer_name},<br>"
-                    f"Please fill out the following survey related to {employee_name}<br>"
-                    f"Click here to access the survey.<br>{baseurl}{url}<br>"
-                    f"Post your response for the appraisal till : {self.appraisal_deadline}"
-                )
-                values = {
-                    'model': 'hr.appraisal',
-                    'res_id': self.id,
-                    'subject': survey_id.title,
-                    'body_html': mail_content,
-                    'parent_id': None,
-                    'email_from': self.env.user.email or None,
-                    'auto_delete': True,
+                template.sudo().with_context(
+                    reviewer_name=reviewers.name or '',
+                    survey_url=baseurl + response.get_start_url(),
+                    survey_title=survey_id.title or '',
+                ).send_mail(self.id, email_values={
                     'email_to': reviewers.work_email,
-                }
-                mail = self.env['mail.mail'].sudo().create(values)
-                mail.send()
+                    'email_from': self.env.user.email_formatted or None,
+                })
                 send_count += 1
 
         self.write({'tot_sent_survey': send_count})
@@ -329,6 +356,8 @@ class HrAppraisal(models.Model):
     def action_done(self):
         """Set the appraisal stage to Done."""
         self.ensure_one()
+        self._check_appraisal_manager()
+        self._close_open_answers()
         rec = self.env['hr.appraisal.stages'].search([('sequence', '=', 2)], limit=1)
         if rec:
             self.stage_id = rec.id
@@ -340,6 +369,7 @@ class HrAppraisal(models.Model):
     def action_set_draft(self):
         """Reset the appraisal stage back to Draft (sequence 0)."""
         self.ensure_one()
+        self._check_appraisal_manager()
         rec = self.env['hr.appraisal.stages'].search([('sequence', '=', 0)], limit=1)
         if rec:
             self.stage_id = rec.id
@@ -351,6 +381,8 @@ class HrAppraisal(models.Model):
     def action_cancel(self):
         """Set the appraisal stage to Cancelled (sequence 3)."""
         self.ensure_one()
+        self._check_appraisal_manager()
+        self._close_open_answers()
         rec = self.env['hr.appraisal.stages'].search([('sequence', '=', 3)], limit=1)
         if rec:
             self.stage_id = rec.id

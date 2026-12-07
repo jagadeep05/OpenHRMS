@@ -38,6 +38,7 @@ class HrLoanTopup(models.TransientModel):
         installment count, then recalculating the remaining schedule while
         preserving the existing paid lines.
         """
+        self.loan_id._check_loan_manager()
         self.ensure_one()
         if self.topup_amount <= 0:
             raise UserError(_("Top-Up Amount must be strictly positive."))

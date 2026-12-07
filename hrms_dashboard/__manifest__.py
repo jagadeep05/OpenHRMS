@@ -17,7 +17,7 @@
 #############################################################################
 {
     'name': "Open HRMS HR Dashboard",
-    'version': '20.0.1.0.0',
+    'version': '20.0.1.0.1',
     'summary': """Comprehensive Dashboard for Managing HR Activities in Open HRMS""",
     'description': """Provides a dashboard to view key HR information such as attendance, leaves, payroll, and more. Helps HR teams track activities in one place.""",
     'category': 'Generic Modules/Human Resources',
@@ -30,9 +30,6 @@
                 'hr_attendance', 'hr_timesheet_attendance',
                 'hr_recruitment', 'hr_resignation', 'event',
                 'hr_reward_warning', 'hr_expense'],
-    'external_dependencies': {
-        'python': ['pandas'],
-    },
     'data': [
         'security/ir.access.csv',
         'report/broadfactor.xml',

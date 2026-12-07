@@ -50,6 +50,7 @@ class HrLoanEarlySettlement(models.TransientModel):
         adjusting the principal and interest amounts of remaining installments,
         or deleting them entirely if they are fully paid off by the settlement.
         """
+        self.loan_id._check_loan_manager()
         for rec in self:
             loan = rec.loan_id
             if loan.state != 'approve':
@@ -58,10 +59,18 @@ class HrLoanEarlySettlement(models.TransientModel):
             unpaid_lines = loan.loan_lines.filtered(lambda l: not l.paid)
             if not unpaid_lines:
                 raise ValidationError(_("No unpaid installments to settle."))
+            remaining_principal = sum(unpaid_lines.mapped('principal_amount'))
+            currency = loan.currency_id or loan.company_id.currency_id
+            if currency.compare_amounts(rec.amount, remaining_principal) > 0:
+                raise ValidationError(_(
+                    "The settlement amount (%(amount)s) cannot exceed the "
+                    "remaining principal (%(remaining)s).",
+                    amount=rec.amount, remaining=remaining_principal))
+            today = fields.Date.context_today(self)
 
             # Add a payment line
             payment_line = self.env['hr.loan.line'].with_context(early_settlement=True).create({
-                'date': fields.Date.today(),
+                'date': today,
                 'principal_amount': rec.amount,
                 'interest_amount': 0.0,
                 'amount': rec.amount,
@@ -72,7 +81,7 @@ class HrLoanEarlySettlement(models.TransientModel):
             
             # If accounting module is installed, automatically generate the journal entry
             if hasattr(payment_line, 'action_paid_amount'):
-                month_str = fields.Date.today().strftime('%b-%Y')
+                month_str = today.strftime('%b-%Y')
                 payment_line.action_paid_amount(month_str)
 
             # Adjust unpaid lines based on principal

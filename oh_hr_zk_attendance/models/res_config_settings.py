@@ -41,12 +41,17 @@ class ResConfigSettings(models.TransientModel):
         config_parameter='oh_hr_zk_attendance.schedule_time_period',
         default='days', help='We can set Time Period for the Scheduling')
 
+    def _get_attendance_cron(self):
+        """The attendance download cron (by XML id, not by its name)."""
+        return self.env.ref(
+            'oh_hr_zk_attendance.ir_cron_schedule_attendance_action',
+            raise_if_not_found=False) or self.env['ir.cron']
+
     def set_values(self):
         """Save settings and update the scheduled attendance download cron job."""
         super().set_values()
         if self.schedule_attendance_downloads:
-            self.env['ir.cron'].search(
-                [('name', '=', 'Schedule Attendance Downloading')]).write({
+            self._get_attendance_cron().write({
                 'active': True,
                 'interval_type': self.schedule_time_period,
                 'interval_number': self.schedule_time_interval,
@@ -57,7 +62,6 @@ class ResConfigSettings(models.TransientModel):
                     days=self.schedule_time_interval),
             })
         else:
-            self.env['ir.cron'].search(
-                [('name', '=', 'Schedule Attendance Downloading')]).write({
+            self._get_attendance_cron().write({
                 'active': False
             })

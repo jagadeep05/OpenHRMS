@@ -15,7 +15,8 @@
 #    GNU LESSER GENERAL PUBLIC LICENSE (LGPL v3) for more details.
 #
 #############################################################################
-from odoo import api, fields, models, tools
+from odoo import _, api, fields, models, tools
+from odoo.exceptions import AccessError
 
 
 class EmployeeBroadFactor(models.Model):
@@ -32,8 +33,8 @@ class EmployeeBroadFactor(models.Model):
 
     def init(self):
         """Calculate broad factor that depends on employee leaves"""
-        tools.drop_view_if_exists(self._cr, 'hr_employee_broad_factor')
-        self._cr.execute("""
+        tools.drop_view_if_exists(self.env.cr, 'hr_employee_broad_factor')
+        self.env.cr.execute("""
             create or replace view hr_employee_broad_factor as (
                 select
                     e.id, e.name, count(h.*) as no_of_occurrence,
@@ -50,15 +51,18 @@ class EmployeeBroadFactor(models.Model):
 class ReportOverdue(models.AbstractModel):
     """Report Overdue for Broadfactor."""
     _name = 'report.hrms_dashboard.report_broadfactor'
+    _description = 'Employee Broad Factor Report'
 
     @api.model
-    def get_report_values(self, docids=None, data=None):
+    def _get_report_values(self, docids=None, data=None):
         """Retrieve the broad factor report values for rendering the template."""
+        if not self.env.user.has_group('hr.group_hr_manager'):
+            raise AccessError(_("Only HR managers can print the Bradford factor report."))
         sql = """select * from hr_employee_broad_factor"""
         self.env.cr.execute(sql)
         lines = self.env.cr.dictfetchall()
         return {
             'doc_model': 'hr.employee.broad_factor',
             'lines': lines,
-            'Date': fields.date.today(),
+            'Date': fields.Date.context_today(self),
         }

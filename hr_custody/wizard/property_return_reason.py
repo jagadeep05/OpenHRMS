@@ -28,23 +28,23 @@ class PropertyReturnReason(models.TransientModel):
     def action_send_reason(self):
         """The function used to send
         rejection reason for the associated record."""
-        reject_obj = self.env[self._context.get('model_id')].search(
-            [('id', '=', self._context.get('reject_id'))])
-        if 'renew' in self._context.keys():
-            reject_obj.write({
-                'state': 'rejected',
+        custody = self.env['hr.custody'].browse(
+            self.env.context.get('reject_id')).exists()
+        if not custody:
+            return
+        custody._check_custody_manager()
+        if self.env.context.get('renew'):
+            # Refusing a renewal must not hide a property the employee still
+            # holds: the custody stays approved with the original return date.
+            custody.write({
+                'state': 'approved',
                 'is_renew_reject': True,
-                'rejected_reason': self.reason,
                 'renew_rejected_reason': self.reason,
                 'renew_date': False,
                 'is_renew_return_date': False,
             })
         else:
-            if self._context.get('model_id') == 'hr.holidays':
-                reject_obj.write({'rejected_reason': self.reason})
-                reject_obj.action_refuse()
-            else:
-                reject_obj.write({'state': 'rejected',
-                                  'rejected_reason': self.reason})
+            custody.write({'state': 'rejected',
+                           'rejected_reason': self.reason})
 
     reason = fields.Text(string="Reason", help="Add the reason")

@@ -1,4 +1,3 @@
-/** @odoo-module **/
 
 import { registry } from "@web/core/registry";
 import { Component, onWillStart, onWillUpdateProps, proxy, useProps } from "@odoo/owl";

@@ -16,7 +16,7 @@
 #
 #############################################################################
 import re
-from datetime import date, datetime, time
+from datetime import datetime, time
 import babel
 from dateutil.relativedelta import relativedelta
 
@@ -25,6 +25,42 @@ from odoo.exceptions import UserError, ValidationError
 
 # This will generate 16th of days
 ROUNDING_FACTOR = 16
+
+
+class PayrollVersionProxy:
+    """Read-only view of an ``hr.version`` record for salary rule evaluation.
+
+    Odoo 20 restricts fields such as ``wage`` and ``structure_type_id`` to
+    ``hr.group_hr_manager``, but payroll officers must still compute payslips.
+    Field values are therefore read with sudo. To avoid handing superuser
+    rights to salary-rule Python code, the proxy exposes fields only (no
+    ``env``, ``sudo`` or methods) and relational values are returned in the
+    caller's environment.
+    """
+
+    __slots__ = ("_record", "_record_sudo")
+
+    def __init__(self, record):
+        object.__setattr__(self, "_record", record)
+        object.__setattr__(self, "_record_sudo", record.sudo())
+
+    def __getattr__(self, name):
+        record = object.__getattribute__(self, "_record")
+        if name.startswith("_") or name not in record._fields:
+            raise AttributeError(
+                "Salary rules can only read fields of the employee version, "
+                "not %r" % name
+            )
+        value = object.__getattribute__(self, "_record_sudo")[name]
+        if isinstance(value, models.BaseModel):
+            return value.with_env(record.env)
+        return value
+
+    def __setattr__(self, name, value):
+        raise AttributeError("Salary rules cannot modify the employee version")
+
+    def __bool__(self):
+        return bool(object.__getattribute__(self, "_record"))
 
 
 class HrPayslip(models.Model):
@@ -59,16 +95,13 @@ class HrPayslip(models.Model):
     date_from = fields.Date(
         required=True,
         help="Start date for Payslip",
-        default=lambda self: fields.Date.to_string(
-            date.today().replace(day=1)
-        ),
+        default=lambda self: fields.Date.context_today(self).replace(day=1),
     )
     date_to = fields.Date(
         required=True,
         help="End date for Payslip",
-        default=lambda self: fields.Date.to_string(
-            (datetime.now() + relativedelta(months=+1, day=1, days=-1)).date()
-        ),
+        default=lambda self: fields.Date.context_today(self)
+        + relativedelta(months=+1, day=1, days=-1),
     )
     state = fields.Selection(
         selection=[
@@ -184,7 +217,7 @@ class HrPayslip(models.Model):
         @param contract: hr.contract record
         @return: float representing the base contract wage
         """
-        return contract.wage
+        return contract.sudo().wage
 
     @api.model
     def _get_daily_rate(self, contract, date_from, date_to, total_days=30.0):
@@ -209,14 +242,18 @@ class HrPayslip(models.Model):
         Determines if a worked day should be paid.
         Default: based on hr.work.entry.type 'is_paid' field.
         """
+        work_entry_type = self.env["hr.work.entry.type"].browse(
+            worked_day_dict.get("work_entry_type_id")
+        ).exists()
+        if work_entry_type:
+            # Odoo 20 core marks unpaid time off with ``unpaid`` (hr_holidays)
+            # and partially paid types with ``amount_rate`` (0.0 = unpaid).
+            if getattr(work_entry_type, "unpaid", False) or not work_entry_type.amount_rate:
+                return False
+            return work_entry_type.is_paid
         code = worked_day_dict.get("code")
         if not code:
             return True
-        work_entry_type = self.env["hr.work.entry.type"].search(
-            [("code", "=", code)], limit=1
-        )
-        if work_entry_type:
-            return work_entry_type.is_paid
         # Fallback if no matching work entry type is found
         # In hr_payroll_community, leaves without a code default to 'GLOBAL' and were historically deducted.
         if code == "GLOBAL":
@@ -242,7 +279,13 @@ class HrPayslip(models.Model):
             daily_rate = self._get_daily_rate(
                 contract, date_from, date_to, total_days
             )
-            return daily_rate * worked_day_dict.get("number_of_days", 0.0)
+            rate = 1.0
+            work_entry_type = self.env["hr.work.entry.type"].browse(
+                worked_day_dict.get("work_entry_type_id")
+            ).exists()
+            if work_entry_type:
+                rate = work_entry_type.amount_rate
+            return daily_rate * worked_day_dict.get("number_of_days", 0.0) * rate
         return 0.0
 
     @api.model
@@ -433,9 +476,14 @@ class HrPayslip(models.Model):
             copied_payslip = payslip.copy(
                 {
                     "credit_note": True,
-                    "name": self.env._("Refund: ") + payslip.name,
+                    "name": self.env._("Refund: %s", payslip.name or payslip.number or ""),
                 }
             )
+            # Inputs are not copied by default (one2many): bring them over,
+            # with their links (loan lines, advances, insurances...), so the
+            # refund computes the same amounts as the original slip.
+            for input_line in payslip.input_line_ids:
+                input_line.copy({"payslip_id": copied_payslip.id})
             copied_payslip.action_compute_sheet()
             copied_payslips |= copied_payslip
         formview_ref = self.env.ref(
@@ -520,22 +568,36 @@ class HrPayslip(models.Model):
             + clause_2
             + clause_3
         )
-        return self.env["hr.version"].search(clause_final).ids
+        # Newest version first: callers that need a single version take [0],
+        # which must be the one in force at the end of the period (a raise in
+        # the middle of the month applies), not the oldest one.
+        return self.env["hr.version"].search(
+            clause_final, order="date_version desc"
+        ).ids
 
     def action_compute_sheet(self):
         """Compute the payslip lines and generate the payslip reference number."""
         for payslip in self:
+            if payslip.state != "draft":
+                raise UserError(self.env._(
+                    "Payslip %s is already confirmed: it cannot be recomputed.",
+                    payslip.number or payslip.name,
+                ))
+            # Exactly one version: running the rules once per overlapping
+            # version would duplicate BASIC/NET lines and double the net pay.
+            contract_ids = payslip.contract_id.ids or self.get_contract(
+                payslip.employee_id, payslip.date_from, payslip.date_to
+            )[:1]
+            if not contract_ids:
+                raise UserError(self.env._(
+                    "No employee version (contract) is valid for %s in this period.",
+                    payslip.employee_id.name,
+                ))
             number = payslip.number or self.env["ir.sequence"].next_by_code(
                 "salary.slip"
             )
             # delete old payslip lines
             payslip.line_ids.unlink()
-            # set the list of contract for which the rules have to be applied
-            # if we don't give the contract, then the rules to apply should be
-            # for all current contracts of the employee
-            contract_ids = payslip.contract_id.ids or self.get_contract(
-                payslip.employee_id, payslip.date_from, payslip.date_to
-            )
             lines = [
                 (0, 0, line)
                 for line in self._get_payslip_lines(contract_ids, payslip.id)
@@ -556,16 +618,34 @@ class HrPayslip(models.Model):
         @return: List of dictionaries containing worked days values
         """
         res = []
+        # Working days of the whole payslip period per contract: the daily
+        # rate is wage / these days, so a joiner or leaver who is only under
+        # contract for part of the period is prorated.
+        period_days = {}
         # fill only if the contract as a working schedule linked
         for contract in contracts.filtered(
             lambda contract: contract.resource_calendar_id
         ):
-            day_from = datetime.combine(
-                fields.Date.from_string(date_from), time.min
-            )
-            day_to = datetime.combine(
-                fields.Date.from_string(date_to), time.max
-            )
+            period_days[contract.id] = contract.resource_calendar_id.get_work_duration_data(
+                datetime.combine(fields.Date.to_date(date_from), time.min),
+                datetime.combine(fields.Date.to_date(date_to), time.max),
+                # public holidays (company-wide leaves) are not working days
+                compute_leaves=True,
+                domain=[("resource_id", "=", False), ("count_as", "=", "absence")],
+            )["days"]
+            # Only count days covered by the contract: a mid-month joiner or
+            # leaver must not get a full month of WORK100.
+            period_start = fields.Date.from_string(date_from)
+            period_end = fields.Date.from_string(date_to)
+            contract_sudo = contract.sudo()
+            if contract_sudo.contract_date_start and contract_sudo.contract_date_start > period_start:
+                period_start = contract_sudo.contract_date_start
+            if contract_sudo.contract_date_end and contract_sudo.contract_date_end < period_end:
+                period_end = contract_sudo.contract_date_end
+            if period_start > period_end:
+                continue
+            day_from = datetime.combine(period_start, time.min)
+            day_to = datetime.combine(period_end, time.max)
             calendar = contract.resource_calendar_id
             employee = contract.employee_id
 
@@ -614,6 +694,7 @@ class HrPayslip(models.Model):
                         or self.env._("Global Leaves"),
                         "sequence": 5,
                         "code": work_entry_type.code or "GLOBAL",
+                        "work_entry_type_id": work_entry_type.id,
                         "number_of_days": leave_data["days"],
                         "number_of_hours": leave_data["hours"],
                         "contract_id": contract.id,
@@ -635,12 +716,20 @@ class HrPayslip(models.Model):
             contract_id = worked_day_dict.get("contract_id")
             contract = contracts_dict.get(contract_id)
             if contract:
-                total_days = contract_days.get(contract_id, 30.0)
+                total_days = period_days.get(contract_id) or contract_days.get(
+                    contract_id, 30.0
+                )
                 self._prepare_worked_day_line(
                     worked_day_dict, contract, date_from, date_to, total_days
                 )
 
         return res
+
+    def _get_extra_payslip_rules(self):
+        """Hook: extra salary rules to run on this payslip besides those of
+        its structure, as a list of ``(rule_id, sequence)`` tuples."""
+        self.ensure_one()
+        return []
 
     @api.model
     def get_inputs(self, contracts, date_from, date_to):
@@ -731,7 +820,7 @@ class HrPayslip(models.Model):
                     """
                     SELECT sum(amount) as sum
                     FROM hr_payslip as hp, hr_payslip_input as pi
-                    WHERE hp.employee_id = %s AND hp.state = 'done'
+                    WHERE hp.employee_id = %s AND hp.state IN ('done', 'paid')
                     AND hp.date_from >= %s AND hp.date_to <= %s AND hp.id =
                     pi.payslip_id AND pi.code = %s""",
                     (self.employee_id, from_date, to_date, code),
@@ -752,7 +841,7 @@ class HrPayslip(models.Model):
                     SELECT sum(number_of_days) as number_of_days,
                     sum(number_of_hours) as number_of_hours
                     FROM hr_payslip as hp, hr_payslip_worked_days as pi
-                    WHERE hp.employee_id = %s AND hp.state = 'done'
+                    WHERE hp.employee_id = %s AND hp.state IN ('done', 'paid')
                     AND hp.date_from >= %s AND hp.date_to <= %s AND hp.id =
                     pi.payslip_id AND pi.code = %s""",
                     (self.employee_id, from_date, to_date, code),
@@ -791,7 +880,7 @@ class HrPayslip(models.Model):
                     """SELECT sum(case when hp.credit_note IS NOT TRUE
                 then (pl.total) else (-pl.total) end)
                 FROM hr_payslip as hp, hr_payslip_line as pl
-                WHERE hp.employee_id = %s AND hp.state = 'done'
+                WHERE hp.employee_id = %s AND hp.state IN ('done', 'paid')
                 AND hp.date_from >= %s AND hp.date_to <= %s AND hp.id
                 = pl.slip_id AND pl.code = %s""",
                     (self.employee_id, from_date, to_date, code),
@@ -849,6 +938,7 @@ class HrPayslip(models.Model):
             .browse(structure_ids)
             .get_all_rules()
         )
+        rule_ids += payslip._get_extra_payslip_rules()
         # run the rules by sequence
         sorted_rule_ids = [
             id for id, sequence in sorted(rule_ids, key=lambda x: x[1])
@@ -857,7 +947,9 @@ class HrPayslip(models.Model):
         for contract in contracts:
             employee = contract.employee_id
             localdict = dict(
-                baselocaldict, employee=employee, contract=contract
+                baselocaldict,
+                employee=employee,
+                contract=PayrollVersionProxy(contract),
             )
             for rule in sorted_rules:
                 key = rule.code + "-" + str(contract.id)
@@ -977,12 +1069,13 @@ class HrPayslip(models.Model):
                 contract_ids = self.get_contract(employee, date_from, date_to)
         if not contract_ids:
             return res
+        contract_ids = contract_ids[:1]
         contract = self.env["hr.version"].browse(contract_ids[0])
         res["value"].update({"contract_id": contract.id})
         struct = (
             contract.struct_id
             or contract.contract_template_id.struct_id
-            or contract.structure_type_id.default_struct_id
+            or contract.sudo().structure_type_id.default_struct_id
         )
         if not struct:
             return res
@@ -1038,7 +1131,7 @@ class HrPayslip(models.Model):
             self.struct_id = (
                 self.contract_id.struct_id
                 or self.contract_id.contract_template_id.struct_id
-                or self.contract_id.structure_type_id.default_struct_id
+                or self.contract_id.sudo().structure_type_id.default_struct_id
             )
             if not self.struct_id:
                 return
@@ -1069,14 +1162,18 @@ class HrPayslip(models.Model):
         """Merge freshly generated "Other Inputs" line templates with the
         lines already on the payslip, preserving any amount the user has
         already typed in for a given input code instead of wiping it back
-        to zero every time the employee/date onchange fires."""
+        to zero every time the employee/date onchange fires.
+
+        Only plain inputs (templates without an ``amount``) keep the typed
+        value: when a module computes the amount (overtime, loans, assets...)
+        the fresh computed value always wins over a stale one."""
         existing_by_code = {
             line.code: line.amount for line in self.input_line_ids if line.code
         }
         input_lines = self.input_line_ids.browse([])
         for r in new_input_dicts:
             r = dict(r)
-            if r.get("code") in existing_by_code:
+            if "amount" not in r and r.get("code") in existing_by_code:
                 r["amount"] = existing_by_code[r["code"]]
             input_lines += input_lines.new(r)
         return input_lines

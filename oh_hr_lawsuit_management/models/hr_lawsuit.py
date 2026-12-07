@@ -15,7 +15,8 @@
 #    GNU LESSER GENERAL PUBLIC LICENSE (LGPL v3) for more details.
 #
 #############################################################################
-from odoo import api, fields, models
+from odoo import _, api, fields, models
+from odoo.exceptions import UserError
 
 
 class HrLawsuit(models.Model):
@@ -47,13 +48,13 @@ class HrLawsuit(models.Model):
                                 tracking=True,
                                 help='Choose the Lawyer')
     party1_id = fields.Many2one('res.company', string='Party 1',
-                                required=1,
+                                required=True,
                                 default=lambda self: self.env.company,
                                 help='Choose the company as first Party')
     party2 = fields.Selection([('employee', 'Employee'),
                                ('partner', 'Partner'),
                                ('other', 'Others')], string='Party 2',
-                              required=1,
+                              required=True,
                               help='Choose the type of second party of the '
                                    'legal issue.', )
     employee_id = fields.Many2one('hr.employee', string='Employee',
@@ -83,18 +84,33 @@ class HrLawsuit(models.Model):
                 vals['name'] = self.env['ir.sequence'].next_by_code('hr.lawsuit')
         return super().create(vals_list)
 
+    def _set_state(self, new_state, allowed_from):
+        """Move to ``new_state`` only from one of ``allowed_from``."""
+        labels = dict(self._fields['state']._description_selection(self.env))
+        for case in self:
+            if case.state not in allowed_from:
+                raise UserError(_(
+                    "Case %(case)s can't be set to %(new)s from %(old)s.",
+                    case=case.name, new=labels[new_state],
+                    old=labels[case.state]))
+        self.write({'state': new_state})
+
     def action_won(self):
         """Method for updating the state to won"""
-        self.state = 'won'
+        self._set_state('won', ('running',))
 
     def action_cancel(self):
         """Method for updating the state to cancel"""
-        self.state = 'cancel'
+        self._set_state('cancel', ('draft', 'running'))
 
     def action_loss(self):
         """Method for updating the state to fail"""
-        self.state = 'fail'
+        self._set_state('fail', ('running',))
 
     def action_process(self):
         """Method for updating the state to running"""
-        self.state = 'running'
+        self._set_state('running', ('draft',))
+
+    def action_reset_to_draft(self):
+        """Reopen a cancelled, lost or won case (e.g. wrong click, appeal)."""
+        self._set_state('draft', ('cancel', 'fail', 'won'))

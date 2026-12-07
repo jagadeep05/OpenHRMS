@@ -42,5 +42,5 @@
         name="Create SIF"
         parent="wps_report_menu_sif"
         action="wps_report_action"
-        groups="account.group_account_manager"/>
+        groups="account.group_account_manager,hr_payroll_community.group_hr_payroll_community_manager"/>
 </odoo>

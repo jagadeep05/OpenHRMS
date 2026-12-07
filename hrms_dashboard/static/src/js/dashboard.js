@@ -1,4 +1,3 @@
-/** @odoo-module **/
 import { registry } from "@web/core/registry";
 import { session } from "@web/session";
 import { _t } from "@web/core/l10n/translation";
@@ -107,7 +106,6 @@ export class HrDashboard extends Component{
         });
     }
     add_project_task() {
-            console.log("add_project_task:", user)
                 this.action.doAction({
                     name: _t("Project Task"),
                     type: 'ir.actions.act_window',
@@ -125,7 +123,7 @@ export class HrDashboard extends Component{
                     name: _t("My Tasks"),
                     type: 'ir.actions.act_window',
                     res_model: 'project.task',
-                    view_mode: 'tree,form,kanban',
+                    view_mode: 'list,form,kanban',
                     views: [[false, 'list'],[false, 'form'],[false, 'kanban']],
                     domain: [['user_ids','in', user.userId]],
                     target: 'current'
@@ -136,9 +134,13 @@ export class HrDashboard extends Component{
             name: _t("Birthdays"),
             type: 'ir.actions.act_window',
             res_model: 'hr.employee',
-            view_mode: 'tree,form,kanban',
+            view_mode: 'list,form,kanban',
             views: [[false, 'list'],[false, 'form'],[false, 'kanban']],
-            domain: [['birthday', '!=', false]],
+            // Non-managers can't search on the HR-only birthday field: show
+            // the consenting colleagues already listed on the dashboard.
+            domain: this.state.is_manager
+                ? [['birthday', '!=', false]]
+                : [['id', 'in', this.state.employee_birthday.map((b) => b.id)]],
             target: 'current'
         });
     }
@@ -170,7 +172,7 @@ export class HrDashboard extends Component{
             name: _t("Announcements"),
             type: 'ir.actions.act_window',
             res_model: 'hr.announcement',
-            view_mode: 'tree,form',
+            view_mode: 'list,form',
             views: [[false, 'list'], [false, 'form']],
             domain: [['state', '=', 'approved']],
             target: 'current'
@@ -206,7 +208,7 @@ export class HrDashboard extends Component{
             name: _t("Loan Requests"),
             type: 'ir.actions.act_window',
             res_model: 'hr.loan',
-            view_mode: 'tree,form',
+            view_mode: 'list,form',
             views: [[false, 'list'], [false, 'form']],
             domain: domain,
             target: 'current'
@@ -225,7 +227,7 @@ export class HrDashboard extends Component{
             name: _t("Salary Advance"),
             type: 'ir.actions.act_window',
             res_model: 'salary.advance',
-            view_mode: 'tree,form',
+            view_mode: 'list,form',
             views: [[false, 'list'], [false, 'form']],
             domain: domain,
             target: 'current'
@@ -244,7 +246,7 @@ export class HrDashboard extends Component{
             name: _t("Resignations"),
             type: 'ir.actions.act_window',
             res_model: 'hr.resignation',
-            view_mode: 'tree,form',
+            view_mode: 'list,form',
             views: [[false, 'list'], [false, 'form']],
             domain: domain,
             target: 'current'
@@ -263,7 +265,7 @@ export class HrDashboard extends Component{
             name: _t("Branch Transfers"),
             type: 'ir.actions.act_window',
             res_model: 'employee.transfer',
-            view_mode: 'tree,form',
+            view_mode: 'list,form',
             views: [[false, 'list'], [false, 'form']],
             domain: domain,
             target: 'current'
@@ -282,7 +284,7 @@ export class HrDashboard extends Component{
             name: _t("Service Requests"),
             type: 'ir.actions.act_window',
             res_model: 'service.request',
-            view_mode: 'tree,form',
+            view_mode: 'list,form',
             views: [[false, 'list'], [false, 'form']],
             domain: domain,
             target: 'current'
@@ -1438,7 +1440,7 @@ export class HrDashboard extends Component{
             name: _t("Leave Request"),
             type: 'ir.actions.act_window',
             res_model: 'hr.leave',
-            view_mode: 'tree,form,calendar',
+            view_mode: 'list,form,calendar',
             views: [[false, 'list'],[false, 'form']],
             domain: domain,
             target: 'current'
@@ -1453,7 +1455,7 @@ export class HrDashboard extends Component{
             name: _t("Leave Allocation Request"),
             type: 'ir.actions.act_window',
             res_model: 'hr.leave.allocation',
-            view_mode: 'tree,form,calendar',
+            view_mode: 'list,form,calendar',
             views: [[false, 'list'],[false, 'form']],
             domain: domain,
             target: 'current'
@@ -1468,7 +1470,7 @@ export class HrDashboard extends Component{
             name: _t("Applications"),
             type: 'ir.actions.act_window',
             res_model: 'hr.applicant',
-            view_mode: 'tree,kanban,form,pivot,graph,calendar',
+            view_mode: 'list,kanban,form,pivot,graph,calendar',
             views: [[false, 'list'],[false, 'kanban'],[false, 'form'],
                     [false, 'pivot'],[false, 'graph'],[false, 'calendar']],
             domain: domain,
@@ -1482,7 +1484,7 @@ export class HrDashboard extends Component{
             name: _t("Leaves Today"),
             type: 'ir.actions.act_window',
             res_model: 'hr.leave',
-            view_mode: 'tree,form,calendar',
+            view_mode: 'list,form,calendar',
             views: [[false, 'list'],[false, 'form']],
             domain: [['date_from','<=', date], ['date_to', '>=', date], ['state','=','validate']],
             target: 'current'
@@ -1498,7 +1500,7 @@ export class HrDashboard extends Component{
             name: _t("This Month Leaves"),
             type: 'ir.actions.act_window',
             res_model: 'hr.leave',
-            view_mode: 'tree,form,calendar',
+            view_mode: 'list,form,calendar',
             views: [[false, 'list'],[false, 'form']],
             domain: [['date_from','>', fday],['state','=','validate'],['date_from','<', lday]],
             target: 'current'
@@ -1520,14 +1522,13 @@ export class HrDashboard extends Component{
             name: _t("Employee Payslips"),
             type: 'ir.actions.act_window',
             res_model: 'hr.payslip',
-            view_mode: 'tree,form,calendar',
+            view_mode: 'list,form,calendar',
             views: [[false, 'list'],[false, 'form']],
             domain: domain,
             target: 'current'
         });
     }
    async hr_contract() {
-        console.log("this:", this)
         if (true) {
 
             // Call the Python function to get the view ID
@@ -1540,7 +1541,7 @@ export class HrDashboard extends Component{
                 name: _t("Contracts"),
                 type: 'ir.actions.act_window',
                 res_model: 'hr.version',
-                view_mode: 'tree,form,graph,pivot',
+                view_mode: "list,form,graph,pivot",
                 views: [
                     [view_id, 'list'],
                     [false, 'graph'],
@@ -1584,7 +1585,7 @@ export class HrDashboard extends Component{
             name: _t("Timesheets"),
             type: 'ir.actions.act_window',
             res_model: 'account.analytic.line',
-            view_mode: 'tree,form',
+            view_mode: 'list,form',
             views: [[false, 'list'], [false, 'form']],
             context: {},
             domain: domainStr,
@@ -1616,7 +1617,7 @@ export class HrDashboard extends Component{
             name: _t("Leave Request"),
             type: 'ir.actions.act_window',
             res_model: 'hr.leave',
-            view_mode: 'tree,form,calendar',
+            view_mode: 'list,form,calendar',
             views: [[false, 'list'],[false, 'form']],
             domain: domain,
             target: 'current',

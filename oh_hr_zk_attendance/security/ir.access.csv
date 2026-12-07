@@ -1,9 +1,13 @@
 id,name,model_id,group_id/id,operation,domain
-access_biometric_device_details_user,access.biometric.device.details,biometric.device.details,base.group_user,crud,
+access_biometric_device_details_officer,access.biometric.device.details.officer,biometric.device.details,hr_attendance.group_hr_attendance_officer,r,
+access_biometric_device_details_manager,access.biometric.device.details.manager,biometric.device.details,hr_attendance.group_hr_attendance_manager,crud,
 zk_machine_rule_multi_company,ZK Machine Multi-Company Rule,biometric.device.details,,crud,"['|', ('company_id', '=', False), ('company_id', 'in', company_ids)]"
-access_daily_attendance_user,access.daily.attendance,daily.attendance,base.group_user,crud,
+access_daily_attendance_officer,access.daily.attendance.officer,daily.attendance,hr_attendance.group_hr_attendance_officer,r,
+access_daily_attendance_manager,access.daily.attendance.manager,daily.attendance,hr_attendance.group_hr_attendance_manager,r,
 zk_machine_attendance_multi_company,ZK Machine Daily Attendance Multi-Company Rule,daily.attendance,,crud,"['|', ('company_id', '=', False), ('company_id', 'in', company_ids)]"
-access_zk_machine_attendance_user,access.zk.machine.attendance,zk.machine.attendance,base.group_user,crud,
-access_zk_user_management_user,access.zk.user.management,zk.user.management,base.group_user,crud,
-access_employee_biometric_user,access.employee.biometric,employee.biometric,base.group_user,crud,
-access_clear_fingerprint_templates_user,access.fingerprint.templates,fingerprint.templates,base.group_user,crud,
+access_zk_machine_attendance_officer,access.zk.machine.attendance.officer,zk.machine.attendance,hr_attendance.group_hr_attendance_officer,r,
+access_zk_machine_attendance_manager,access.zk.machine.attendance.manager,zk.machine.attendance,hr_attendance.group_hr_attendance_manager,crud,
+access_zk_user_management_manager,access.zk.user.management.manager,zk.user.management,hr_attendance.group_hr_attendance_manager,crud,
+access_employee_biometric_manager,access.employee.biometric.manager,employee.biometric,hr_attendance.group_hr_attendance_manager,crud,
+access_fingerprint_templates_manager,access.fingerprint.templates.manager,fingerprint.templates,hr_attendance.group_hr_attendance_manager,crud,
+zk_machine_attendance_company_rule,ZK Attendance Log Multi-Company Rule,zk.machine.attendance,,crud,"['|', ('company_id', '=', False), ('company_id', 'in', company_ids)]"

@@ -15,7 +15,7 @@
 #    GNU LESSER GENERAL PUBLIC LICENSE (LGPL v3) for more details.
 #
 #############################################################################
-from datetime import date, datetime
+
 from dateutil.relativedelta import relativedelta
 from odoo import fields, models
 from odoo.exceptions import UserError
@@ -56,14 +56,15 @@ class HrPayslipRun(models.Model):
         string="Date From",
         required=True,
         help="Start date for the batch.",
-        default=lambda self: fields.Date.today().replace(day=1),
+        default=lambda self: fields.Date.context_today(self).replace(day=1),
     )
     date_end = fields.Date(
         string="Date To",
         required=True,
         help="End date for the batch.",
         default=lambda self: (
-            fields.Date.today() + relativedelta(months=1, day=1, days=-1)
+            fields.Date.context_today(self)
+            + relativedelta(months=1, day=1, days=-1)
         ),
     )
     credit_note = fields.Boolean(
@@ -121,6 +122,14 @@ class HrPayslipRun(models.Model):
     def action_mark_as_paid(self):
         """Mark batch and its payslips as paid"""
         for run in self:
+            if run.slip_ids.filtered(lambda s: s.state == "draft"):
+                raise UserError(
+                    self.env._(
+                        "Confirm or remove the draft payslips of batch %s "
+                        "before marking it as paid.",
+                        run.name,
+                    )
+                )
             for slip in run.slip_ids.filtered(lambda s: s.state == "done"):
                 slip.action_mark_as_paid()
             run.write({"state": "paid"})

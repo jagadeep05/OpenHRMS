@@ -15,9 +15,9 @@
 #    GNU LESSER GENERAL PUBLIC LICENSE (LGPL v3) for more details.
 #
 #############################################################################
-from datetime import date, datetime, timedelta
+from datetime import timedelta
 from odoo import api, fields, models, _
-from odoo.exceptions import UserError, ValidationError
+from odoo.exceptions import AccessError, UserError, ValidationError
 
 
 class HrCustody(models.Model):
@@ -41,46 +41,29 @@ class HrCustody(models.Model):
             self.is_read_only = False
 
     def mail_reminder(self):
-        """ Use this function to product return reminder mail"""
-        now = datetime.now() + timedelta(days=1)
-        date_now = now.date()
-        match = self.search([('state', '=', 'approved')])
-        for i in match:
-            if i.return_date:
-                exp_date = fields.Date.from_string(i.return_date)
-                if exp_date <= date_now:
-                    base_url = self.env['ir.config_parameter'].get_str(
-                        'web.base.url')
-                    url = base_url + _(
-                        '/web#id=%s&view_type=form&model=hr.custody&menu_id=') % i.id
-                    mail_content = _(
-                        'Hi %s,<br>As per the %s you took %s on %s for the reason of %s. S0 here we '
-                        'remind you that you have to return that on or before %s. Otherwise, you can '
-                        'renew the reference number(%s) by extending the return date through following '
-                        'link.<br> <div style = "text-align: center; margin-top: 16px;"><a href = "%s"'
-                        'style = "padding: 5px 10px; font-size: 12px; line-height: 18px; color: #FFFFFF; '
-                        'border-color:#875A7B;text-decoration: none; display: inline-block; '
-                        'margin-bottom: 0px; font-weight: 400;text-align: center; vertical-align: middle; '
-                        'cursor: pointer; white-space: nowrap; background-image: none; '
-                        'background-color: #875A7B; border: 1px solid #875A7B; border-radius:3px;">'
-                        'Renew %s</a></div>') % \
-                                   (i.employee_id.name, i.name,
-                                    i.custody_property_id.name,
-                                    i.date_request, i.purpose,
-                                    date_now, i.name, url, i.name)
-                    main_content = {
-                        'subject': _('REMINDER On %s') % i.name,
-                        'author_id': self.env.user.partner_id.id,
-                        'body_html': mail_content,
-                        'email_to': i.employee_id.work_email,
-                    }
-                    mail_id = self.env['mail.mail'].create(main_content)
-                    mail_id.mail_message_id.body = mail_content
-                    mail_id.send()
-                    if i.employee_id.user_id:
-                        mail_id.mail_message_id.write({
-                            'partner_ids': [
-                                (4, i.employee_id.user_id.partner_id.id)]})
+        """Cron: remind employees to return custody items due by tomorrow.
+
+        Sends one reminder per return date (a renewal moves the date and
+        re-arms it), only to employees with a work email, and logs it on the
+        custody record."""
+        today = fields.Date.context_today(self)
+        template = self.env.ref(
+            'hr_custody.mail_template_custody_return_reminder',
+            raise_if_not_found=False)
+        if not template:
+            return
+        custodies = self.search([
+            ('state', '=', 'approved'),
+            ('return_date', '!=', False),
+            ('return_date', '<=', today + timedelta(days=1)),
+        ]).filtered(lambda c: c.reminded_return_date != c.return_date)
+        for custody in custodies:
+            if not custody.employee_id.work_email:
+                continue
+            custody.message_post_with_source(
+                template, subtype_xmlid='mail.mt_note')
+            template.sudo().send_mail(custody.id)
+            custody.reminded_return_date = custody.return_date
 
     @api.model_create_multi
     def create(self, vals):
@@ -94,12 +77,44 @@ class HrCustody(models.Model):
             val['name'] = self.env['ir.sequence'].next_by_code('hr.custody')
         return super(HrCustody, self).create(vals)
 
+    def _is_custody_manager(self):
+        return self.env.su or self.env.user.has_group('hr.group_hr_manager')
+
+    def _check_custody_manager(self):
+        """Server-side guard: view ``groups`` only hide buttons."""
+        if not self._is_custody_manager():
+            raise AccessError(_("Only HR managers can perform this custody action."))
+
+    def write(self, vals):
+        if not self._is_custody_manager():
+            if 'state' in vals:
+                raise AccessError(_("You cannot change the status of a custody request directly."))
+            if not self.env.user.has_group('hr.group_hr_user') and any(
+                    rec.state != 'draft' for rec in self):
+                raise AccessError(_("Only draft custody requests can be modified."))
+        return super().write(vals)
+
+    def _check_property_available(self):
+        """A property can only be held by one approved custody at a time."""
+        for custody in self:
+            others = self.sudo().search_count([
+                ('custody_property_id', '=', custody.custody_property_id.id),
+                ('state', '=', 'approved'),
+                ('id', '!=', custody.id),
+            ])
+            if others:
+                raise UserError(_("Custody is not available now"))
+
     def action_sent(self):
         """Move the current record to the 'to_approve' state."""
-        self.state = 'to_approve'
+        self.check_access('write')
+        if any(rec.state != 'draft' for rec in self):
+            raise UserError(_("Only draft custody requests can be sent for approval."))
+        self.sudo().write({'state': 'to_approve'})
 
     def action_send_mail(self):
         """Send email notification using a predefined template."""
+        self._check_custody_manager()
         template = self.env.ref(
             'hr_custody.custody_email_notification_template_v2')
         self.env['mail.template'].browse(template.id).send_mail(self.id, force_send=True)
@@ -107,45 +122,45 @@ class HrCustody(models.Model):
 
     def action_set_to_draft(self):
         """Set the current record to the 'draft' state."""
-        self.state = 'draft'
+        self.check_access('write')
+        if not self._is_custody_manager() and any(
+                rec.state not in ('to_approve', 'rejected') for rec in self):
+            raise AccessError(_("Only HR managers can reset an approved or returned custody."))
+        self.sudo().write({'state': 'draft'})
 
     def action_renew_approve(self):
         """The function Used to renew and approve
         the current custody record."""
-        for custody in self.env['hr.custody']. \
-                search([('custody_property_id', '=',
-                         self.custody_property_id.id)]):
-            if custody.state == "approved":
-                raise UserError(_("Custody is not available now"))
-        self.return_date = self.renew_date
-        self.renew_date = False
-        self.state = 'approved'
+        self._check_custody_manager()
+        self._check_property_available()
+        for custody in self:
+            custody.write({
+                'return_date': custody.renew_date,
+                'renew_date': False,
+                'is_renew_return_date': False,
+                'state': 'approved',
+            })
 
     def action_renew_refuse(self):
         """the function used to refuse
         the renewal of the current custody record"""
-        for custody in self.env['hr.custody']. \
-                search([('custody_property_id', '=',
-                         self.custody_property_id.id)]):
-            if custody.state == "approved":
-                raise UserError(_("Custody is not available now"))
-        self.renew_date = False
-        self.state = 'approved'
+        self._check_custody_manager()
+        # The employee still holds the property: keep the custody approved.
+        self.write({'renew_date': False, 'is_renew_return_date': False,
+                    'state': 'approved'})
 
     def action_approve(self):
         """The function used to approve
         the current custody record."""
-        for custody in self.env['hr.custody'].search(
-                [('custody_property_id', '=', self.custody_property_id.id)]):
-            if custody.state == "approved":
-                raise UserError(_("Custody is not available now"))
-        self.state = 'approved'
+        self._check_custody_manager()
+        self._check_property_available()
+        self.write({'state': 'approved'})
 
     def action_set_to_return(self):
         """The function used to set the current
         custody record to the 'returned' state"""
-        self.state = 'returned'
-        self.return_date = date.today()
+        self._check_custody_manager()
+        self.write({'state': 'returned', 'return_date': fields.Date.context_today(self)})
 
     @api.constrains('return_date')
     def validate_return_date(self):
@@ -193,6 +208,9 @@ class HrCustody(models.Model):
                              help="Return date for the renewal", readonly=True,
                              copy=False)
     notes = fields.Html(string='Notes', help='Note for Custody')
+    reminded_return_date = fields.Date(
+        copy=False, readonly=True,
+        help="Return date for which the reminder was already sent.")
     is_renew_return_date = fields.Boolean(default=False, copy=False,
                                           help='Rejected Renew Date')
     is_renew_reject = fields.Boolean(default=False, copy=False,

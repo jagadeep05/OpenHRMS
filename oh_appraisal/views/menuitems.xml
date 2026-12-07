@@ -3,7 +3,7 @@
     <!--    Main appraisal menu see in app list-->
     <menuitem name="Appraisal"
               id="hr_appraisal_menu_root"
-              web_icon="oh_appraisal,static/description/icon.png"
+              web_icon="oh_appraisal,static/src/img/app_icon.png"
               groups="oh_appraisal.oh_appraisal_group_manager,oh_appraisal.oh_appraisal_group_employee"/>
     <!--    Appraisal menu see inside oh appraisal module-->
     <menuitem name="Appraisal"

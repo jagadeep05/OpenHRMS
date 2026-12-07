@@ -36,9 +36,13 @@
             <field name="sequence" eval="99"/>
             <field name="code">GOSI</field>
             <field name="category_id" ref="hr_payroll_community.DED"/>
-            <field name="condition_select">none</field>
+            <field name="condition_select">python</field>
+            <field name="condition_python">result = employee.type == 'saudi' and employee.limit and bool(employee.gosi_number)</field>
             <field name="amount_select">code</field>
-            <field name="amount_python_compute">result = -((contract.wage+(contract.wage*3/12))*9/100)</field>
+            <field name="amount_python_compute"># GOSI base: basic + housing (actual HRA, else 25% of basic), capped.
+# Rates (verify against current GOSI rules): annuity 9%, SANED 0.75%.
+gosi_base = min(contract.wage + (contract.hra or contract.wage * 3 / 12), 45000.0)
+result = -(gosi_base * (9.0 + 0.75) / 100)</field>
             <field name="register_id" ref="contribution_register_gosi"/>
         </record>
         <!--
@@ -51,22 +55,38 @@
             <field name="sequence" eval="99"/>
             <field name="code">GOSI_COMP</field>
             <field name="category_id" ref="hr_payroll_community.COMP"/>
-            <field name="condition_select">none</field>
+            <field name="condition_select">python</field>
+            <field name="condition_python">result = employee.type == 'saudi' and employee.limit and bool(employee.gosi_number)</field>
             <field name="amount_select">code</field>
-            <field name="amount_python_compute">result = (((contract.wage+(contract.wage*3/12))*9/100)+(contract.wage*2/100))
-            </field>
+            <field name="amount_python_compute"># Employer: annuity 9%, SANED 0.75%, occupational hazards 2% (verify).
+gosi_base = min(contract.wage + (contract.hra or contract.wage * 3 / 12), 45000.0)
+result = gosi_base * (9.0 + 0.75 + 2.0) / 100</field>
             <field name="register_id" ref="contribution_register_gosicompany"/>
         </record>
         <!--
        Modify the base salary structure for Saudi workers.
        This structure includes GOSI contribution rules, as well as basic, net, and taxable salary rules.
        -->
-        <record id="hr_payroll_community.structure_base" model="hr.payroll.structure">
-            <field name="code">BASE</field>
+        <record id="structure_saudi" model="hr.payroll.structure">
+            <field name="code">SAUDI</field>
             <field name="name">Base Salary Structure For Saudi Workers</field>
-            <field eval="[(6, 0, [ref('hr_rule_gosi'),ref('hr_payroll_community.hr_rule_basic'),ref('hr_payroll_community.hr_rule_net')
-            ,ref('hr_payroll_community.hr_rule_taxable'),ref('hr_rule_gosi_comp')])]" name="rule_ids"/>
+            <field name="parent_id" ref="hr_payroll_community.structure_base"/>
+            <field eval="[(6, 0, [ref('hr_rule_gosi'), ref('hr_rule_gosi_comp')])]" name="rule_ids"/>
             <field name="company_id" ref="base.main_company"/>
+        </record>
+        <!-- Employer occupational-hazard contribution for non-Saudi employees. -->
+        <record id="hr_rule_gosi_hazard" model="hr.salary.rule">
+            <field name="name">GOSI Occupational Hazards (Employer)</field>
+            <field name="sequence" eval="99"/>
+            <field name="code">GOSI_OH</field>
+            <field name="category_id" ref="hr_payroll_community.COMP"/>
+            <field name="condition_select">python</field>
+            <field name="condition_python">result = employee.type != 'saudi'</field>
+            <field name="amount_select">code</field>
+            <field name="amount_python_compute"># Non-Saudi employees: employer pays occupational hazards only (2%, verify).
+gosi_base = min(contract.wage + (contract.hra or contract.wage * 3 / 12), 45000.0)
+result = gosi_base * 2.0 / 100</field>
+            <field name="register_id" ref="contribution_register_gosicompany"/>
         </record>
         <!--
         Define a salary structure for overseas workers.
@@ -75,7 +95,7 @@
         <record id="structure_1717" model="hr.payroll.structure">
             <field name="code">BSOW</field>
             <field name="name">Base Salary For Overseas Workers</field>
-            <field eval="[(6, 0, [ref('hr_payroll_community.hr_rule_basic'), ref('hr_payroll_community.hr_rule_net'),ref('hr_payroll_community.hr_rule_taxable')])]"
+            <field eval="[(6, 0, [ref('hr_rule_gosi_hazard')])]"
                    name="rule_ids"/>
             <field name="company_id" ref="base.main_company"/>
             <field name="parent_id" ref="hr_payroll_community.structure_base"/>

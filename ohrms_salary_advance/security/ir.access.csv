@@ -7,3 +7,5 @@ access_salary_advance_account_user,salary.advance account user,salary.advance,ac
 access_salary_advance_account_manager,salary.advance account manager,salary.advance,account.group_account_manager,crud,
 access_salary_advance_payment_wizard_account,salary.advance.payment.wizard account,salary.advance.payment.wizard,account.group_account_user,crud,
 access_salary_advance_payment_wizard_hr,salary.advance.payment.wizard hr,salary.advance.payment.wizard,hr.group_hr_user,crud,
+access_salary_advance_deduction_officer,salary.advance.deduction officer,salary.advance.deduction,hr.group_hr_user,r,
+access_salary_advance_deduction_account,salary.advance.deduction account,salary.advance.deduction,account.group_account_user,r,

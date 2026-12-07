@@ -1,4 +1,3 @@
-/** @odoo-module */
 import { NavBar } from "@web/webclient/navbar/navbar";
 import { fuzzyLookup } from "@web/core/utils/search";
 import { computeAppsAndMenuItems } from "@web/webclient/menus/menu_helpers";

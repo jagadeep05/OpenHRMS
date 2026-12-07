@@ -17,7 +17,7 @@
 #############################################################################
 {
     'name': 'Open HRMS Leave Multi-Level Approval',
-    'version': '20.0.1.0.0',
+    'version': '20.0.1.0.1',
     'category': 'Human Resources',
     'summary': """Efficient multi-level leave approval system for seamless request processing.""",
     'description': """Elevate your leave request process with this module. 

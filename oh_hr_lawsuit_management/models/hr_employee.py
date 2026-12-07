@@ -23,6 +23,7 @@ class HrEmployee(models.Model):
     _inherit = 'hr.employee'
 
     legal_count = fields.Integer(compute='_compute_legal_count',
+                                 groups='oh_hr_lawsuit_management.lawsuit_group_manager',
                                  string='Legal Actions', help='Number of legal'
                                                               'actions')
 
@@ -37,7 +38,7 @@ class HrEmployee(models.Model):
         for employee in self:
             return {
                 'domain': str(
-                    [('id', 'in', self.env['hr.lawsuit'].sudo().search(
+                    [('id', 'in', self.env['hr.lawsuit'].search(
                         [('employee_id', '=', employee.id)]).ids)]),
                 'view_mode': 'list,form',
                 'res_model': 'hr.lawsuit',

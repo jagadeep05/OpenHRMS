@@ -155,7 +155,7 @@
     </record>
     <!-- Hr Custody menu -->
     <menuitem id="hr_custody_main_menu"
-              web_icon="hr_custody,static/description/icon.png"
+              web_icon="hr_custody,static/src/img/app_icon.png"
               name="Custody" sequence="20"/>
     <menuitem id="hr_custody_management_menu" parent="hr_custody_main_menu"
               name="Custody Management" sequence="1"/>

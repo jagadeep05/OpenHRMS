@@ -258,8 +258,10 @@ class EmployeeVerification(models.Model):
         of the contact to an agency and mail to agency."""
         if self.agency_id:
             if self.has_candidate_address or self.resume_ids:
-                for file in self.resume_ids:
-                    file.public = True
+                # Give the agency tokenised download links instead of making
+                # the resumes public; links are only shown on the agency's
+                # ownership-checked portal page and are revoked on submit.
+                self.resume_ids.sudo().generate_access_token()
                 self.state = 'assign'
                 template = self.env.ref('employee_background.assign_agency_email_template')
                 template.send_mail(self.id, force_send=True)

@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<odoo>
+    <data noupdate="1">
+        <!-- ID document expiry reminder -->
+        <record id="mail_template_id_expiry_reminder" model="mail.template">
+            <field name="name">Employee: ID Expiry Reminder</field>
+            <field name="model_id" ref="hr.model_hr_employee"/>
+            <field name="subject">ID {{ object.identification_id or '' }} expiring on {{ format_date(object.id_expiry_date) }}</field>
+            <field name="email_from">{{ (object.company_id.email_formatted or user.email_formatted) }}</field>
+            <field name="email_to">{{ object.work_email or object.private_email }}</field>
+            <field name="lang">{{ object.work_contact_id.lang }}</field>
+            <field name="auto_delete" eval="False"/>
+            <field name="body_html" type="html">
+<div>
+    <p>Hello <t t-out="object.name or ''"/>,</p>
+    <p>Your ID <t t-out="object.identification_id or ''"/> is going to expire on
+        <t t-out="format_date(object.id_expiry_date) or ''"/>.
+        Please renew it before the expiry date.</p>
+</div>
+            </field>
+        </record>
+
+        <!-- Passport expiry reminder -->
+        <record id="mail_template_passport_expiry_reminder" model="mail.template">
+            <field name="name">Employee: Passport Expiry Reminder</field>
+            <field name="model_id" ref="hr.model_hr_employee"/>
+            <field name="subject">Passport {{ object.passport_id or '' }} expiring on {{ format_date(object.passport_expiration_date) }}</field>
+            <field name="email_from">{{ (object.company_id.email_formatted or user.email_formatted) }}</field>
+            <field name="email_to">{{ object.work_email or object.private_email }}</field>
+            <field name="lang">{{ object.work_contact_id.lang }}</field>
+            <field name="auto_delete" eval="False"/>
+            <field name="body_html" type="html">
+<div>
+    <p>Hello <t t-out="object.name or ''"/>,</p>
+    <p>Your passport <t t-out="object.passport_id or ''"/> is going to expire on
+        <t t-out="format_date(object.passport_expiration_date) or ''"/>.
+        Please renew it before the expiry date.</p>
+</div>
+            </field>
+        </record>
+    </data>
+</odoo>

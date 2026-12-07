@@ -30,7 +30,8 @@ class Reminders(http.Controller):
             return {'error': 'access_denied'}
             
         reminders = []
-        for reminder in request.env['hr.reminder'].sudo().search([]):
+        # Use the user's own access rights so the multi-company rule applies.
+        for reminder in request.env['hr.reminder'].search([]):
             # Skip corrupted records where the field does not belong to the model
             if reminder.field_id and reminder.model_id and reminder.field_id.model_id != reminder.model_id:
                 continue
@@ -59,18 +60,21 @@ class Reminders(http.Controller):
                     })
         return reminders
 
-    @http.route('/hr_reminder/reminder_active', type='jsonrpc', auth="public")
+    @http.route('/hr_reminder/reminder_active', type='jsonrpc', auth="user")
     def reminder_active(self, **kwargs):
         """Returns the current reminder when clicked in
         view button in the systray."""
+        if not request.env.user.has_group('hr.group_hr_user'):
+            return []
         value = []
-        domain = []
         if kwargs.get('reminder_id'):
-            domain = [('id', '=', kwargs.get('reminder_id'))]
+            domain = [('id', '=', int(kwargs['reminder_id']))]
         elif kwargs.get('reminder_name'):
-            domain = [('name', '=', kwargs.get('reminder_name'))]
-        
-        for reminder in request.env['hr.reminder'].sudo().search(domain):
+            domain = [('name', '=', kwargs['reminder_name'])]
+        else:
+            return value
+
+        for reminder in request.env['hr.reminder'].search(domain, limit=1):
             # Skip corrupted records where the field does not belong to the model
             if reminder.field_id and reminder.model_id and reminder.field_id.model_id != reminder.model_id:
                 continue

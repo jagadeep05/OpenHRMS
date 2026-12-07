@@ -18,7 +18,7 @@
 from datetime import datetime
 from dateutil.relativedelta import relativedelta
 from odoo import api, fields, models, _
-from odoo.exceptions import ValidationError, UserError
+from odoo.exceptions import AccessError, ValidationError, UserError
 
 
 class HrLoan(models.Model):
@@ -43,7 +43,7 @@ class HrLoan(models.Model):
 
     name = fields.Char(string="Loan Name", default="New", readonly=True,
                        help="Name of the loan")
-    date = fields.Date(string="Date", default=fields.Date.today(),
+    date = fields.Date(string="Date", default=fields.Date.context_today,
                        readonly=True, help="Date of the loan request")
     employee_id = fields.Many2one('hr.employee', string="Employee",
                                   required=True, help="Employee Name")
@@ -56,7 +56,7 @@ class HrLoan(models.Model):
     installment = fields.Integer(string="No Of Installments", default=1,
                                  help="Number of installments")
     payment_date = fields.Date(string="Payment Start Date", required=True,
-                               default=fields.Date.today(),
+                               default=fields.Date.context_today,
                                help="Date of the payment")
     loan_lines = fields.One2many('hr.loan.line', 'loan_id',
                                  string="Loan Line",
@@ -65,11 +65,10 @@ class HrLoan(models.Model):
                                  index=True)
     company_id = fields.Many2one('res.company', string='Company',
                                  help="Company",
-                                 default=lambda self: self.env.user.company_id)
+                                 default=lambda self: self.env.company)
     currency_id = fields.Many2one('res.currency', string='Currency',
                                   required=True, help="Currency",
-                                  default=lambda self: self.env.user.
-                                  company_id.currency_id)
+                                  default=lambda self: self.env.company.currency_id)
     job_position_id = fields.Many2one('hr.job',
                                    related="employee_id.job_id",
                                    readonly=True, string="Job Position",
@@ -110,6 +109,9 @@ class HrLoan(models.Model):
         for loan in self:
             loan.is_current_user_hr = self.env.user.has_group('hr.group_hr_user')
 
+    @api.depends('loan_amount', 'state', 'loan_lines.amount',
+                 'loan_lines.principal_amount', 'loan_lines.interest_amount',
+                 'loan_lines.paid')
     def _compute_total_amount(self):
         """ Compute total loan amount,balance amount and total paid amount"""
         for loan in self:
@@ -140,6 +142,8 @@ class HrLoan(models.Model):
         """This automatically create the installment the employee need to pay to
             company based on payment start date and the no of installments.
             """
+        if not self._is_loan_manager() and any(loan.state != 'draft' for loan in self):
+            raise AccessError(_("Installments can only be recomputed on draft loan requests."))
         for loan in self:
             unpaid_lines = loan.loan_lines.filtered(lambda l: not l.paid)
             paid_lines = loan.loan_lines.filtered(lambda l: l.paid)
@@ -154,8 +158,10 @@ class HrLoan(models.Model):
             if remaining_installments <= 0:
                 continue
 
+            currency = loan.currency_id or loan.company_id.currency_id
             remaining_principal = loan.loan_amount - sum(paid_lines.mapped('principal_amount'))
-            principal_per_installment = remaining_principal / remaining_installments
+            principal_per_installment = currency.round(
+                remaining_principal / remaining_installments)
 
             total_interest = 0.0
             if loan.interest_rate > 0:
@@ -167,46 +173,73 @@ class HrLoan(models.Model):
                         total_interest += temp_principal * (loan.interest_rate / 100.0)
                         temp_principal -= principal_per_installment
 
-            interest_per_installment = 0.0
-            if remaining_installments > 0:
-                interest_per_installment = total_interest / remaining_installments
+            total_interest = currency.round(total_interest)
+            interest_per_installment = currency.round(
+                total_interest / remaining_installments)
 
             for i in range(1, remaining_installments + 1):
+                principal_amt = principal_per_installment
                 interest_amt = interest_per_installment
-                    
+                if i == remaining_installments:
+                    # Rounding remainder goes on the last installment so the
+                    # schedule adds up exactly to the loan (and interest).
+                    principal_amt = currency.round(
+                        remaining_principal
+                        - principal_per_installment * (remaining_installments - 1))
+                    interest_amt = currency.round(
+                        total_interest
+                        - interest_per_installment * (remaining_installments - 1))
+
                 self.env['hr.loan.line'].sudo().with_context(early_settlement=True).create({
                     'date': date_start,
-                    'principal_amount': principal_per_installment,
+                    'principal_amount': principal_amt,
                     'interest_amount': interest_amt,
-                    'amount': principal_per_installment + interest_amt,
+                    'amount': principal_amt + interest_amt,
                     'employee_id': loan.employee_id.id,
                     'loan_id': loan.id})
                 date_start = date_start + relativedelta(months=1)
             loan._compute_total_amount()
         return True
 
+    def _is_loan_manager(self):
+        return self.env.su or self.env.user.has_group('hr.group_hr_manager')
+
+    def _check_loan_manager(self):
+        """Server-side guard: view ``groups`` only hide buttons, they do not
+        stop a user from calling the method over RPC."""
+        if not self._is_loan_manager():
+            raise AccessError(_("Only HR managers can perform this action on loans."))
+
     def action_refuse(self):
         """ Function to reject loan request"""
+        self._check_loan_manager()
         return self.write({'state': 'refuse'})
 
     def action_submit(self):
         """ Function to submit loan request"""
+        self.check_access('write')
         for data in self:
+            if data.state != 'draft':
+                raise UserError(_("Only draft loan requests can be submitted."))
             if not data.loan_lines:
                 raise ValidationError(_("Please Compute installment"))
-        self.write({'state': 'waiting_approval_1'})
+        self.sudo().write({'state': 'waiting_approval_1'})
 
     def action_cancel(self):
         """ Function to cancel loan request"""
-        self.write({'state': 'cancel'})
+        self.check_access('write')
+        if not self._is_loan_manager() and any(
+                loan.state not in ('draft', 'waiting_approval_1') for loan in self):
+            raise AccessError(_("Only HR managers can cancel a loan that is already approved or refused."))
+        self.sudo().write({'state': 'cancel'})
 
     def action_approve(self):
         """ Function to approve loan request"""
+        self._check_loan_manager()
         for data in self:
             if not data.loan_lines:
                 raise ValidationError(_("Please Compute installment"))
-            else:
-                self.write({'state': 'approve'})
+        self.write({'state': 'approve'})
 
     @api.constrains('state')
     def _check_validations_on_state(self):
@@ -220,6 +253,9 @@ class HrLoan(models.Model):
                 if loan.loan_amount <= 0:
                     raise ValidationError(_("The loan amount must be strictly positive."))
             
+            if loan.state not in ('waiting_approval_1', 'approve'):
+                # Refusing/cancelling a loan must never be blocked.
+                continue
             loan_count = self.env['hr.loan'].search_count([
                 ('employee_id', '=', loan.employee_id.id),
                 ('state', '=', 'approve'),
@@ -232,6 +268,7 @@ class HrLoan(models.Model):
     def action_early_settlement(self):
         """ Open wizard to early settle loan """
         self.ensure_one()
+        self._check_loan_manager()
         if self.state != 'approve':
             raise UserError(_("Early settlement is only allowed for approved loans."))
         
@@ -252,6 +289,13 @@ class HrLoan(models.Model):
 
     def write(self, vals):
         """ Override write to trigger automated email notifications """
+        if not self._is_loan_manager():
+            # Employees may only edit their own draft requests, and never the
+            # state directly (submit/cancel go through their action methods).
+            if 'state' in vals:
+                raise AccessError(_("You cannot change the status of a loan directly."))
+            if any(loan.state != 'draft' for loan in self):
+                raise AccessError(_("Only draft loan requests can be modified."))
         res = super(HrLoan, self).write(vals)
         
         for loan in self:
@@ -259,30 +303,30 @@ class HrLoan(models.Model):
                 if vals['state'] == 'waiting_approval_1':
                     template = self.env.ref('ohrms_loan.email_template_loan_submitted', raise_if_not_found=False)
                     if template:
-                        group = self.env.ref('hr.group_hr_manager').sudo()
-                        hr_managers = group.users if hasattr(group, 'users') else group.user_ids
+                        hr_managers = self.env.ref('hr.group_hr_manager').sudo().all_user_ids
                         partner_ids = hr_managers.mapped('partner_id.id')
                         if partner_ids:
-                            template.send_mail(loan.id, force_send=True, email_values={'recipient_ids': [(6, 0, partner_ids)]})
+                            template.send_mail(loan.id, email_values={'recipient_ids': [(6, 0, partner_ids)]})
                 elif vals['state'] == 'approve':
                     template = self.env.ref('ohrms_loan.email_template_loan_approved', raise_if_not_found=False)
                     if template:
                         email_to = loan.employee_id.work_email or (loan.employee_id.user_id.email if loan.employee_id.user_id else '') or ''
                         if email_to:
-                            template.send_mail(loan.id, force_send=True, email_values={'email_to': email_to})
+                            template.send_mail(loan.id, email_values={'email_to': email_to})
                         
             if 'is_fully_paid' in vals and vals['is_fully_paid']:
                 template = self.env.ref('ohrms_loan.email_template_loan_closed', raise_if_not_found=False)
                 if template:
                     email_to = loan.employee_id.work_email or (loan.employee_id.user_id.email if loan.employee_id.user_id else '') or ''
                     if email_to:
-                        template.send_mail(loan.id, force_send=True, email_values={'email_to': email_to})
+                        template.send_mail(loan.id, email_values={'email_to': email_to})
                     
         return res
 
     def action_deferment(self):
         """ Open wizard to defer loan installment """
         self.ensure_one()
+        self._check_loan_manager()
         if self.state != 'approve':
             raise UserError(_("Deferment is only allowed for approved loans."))
         if self.balance_amount <= 0:
@@ -302,6 +346,7 @@ class HrLoan(models.Model):
     def action_topup(self):
         """ Open wizard to top-up loan """
         self.ensure_one()
+        self._check_loan_manager()
         if self.state != 'approve':
             raise UserError(_("Top-Up is only allowed for approved loans."))
         if self.balance_amount <= 0:

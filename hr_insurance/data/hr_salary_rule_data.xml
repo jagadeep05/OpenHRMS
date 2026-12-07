@@ -5,6 +5,8 @@
         <field name="code">INSUR</field>
         <field name="name">Insurance Amount</field>
         <field name="category_id" ref="hr_payroll_community.DED"/>
+        <field name="condition_select">python</field>
+        <field name="condition_python">result = bool(inputs.INSUR and inputs.INSUR.amount)</field>
         <field name="amount_select">code</field>
         <field name="amount_python_compute">result = -( inputs.INSUR and inputs.INSUR.amount)</field>
         <field name="appears_on_payslip" eval="True"/>

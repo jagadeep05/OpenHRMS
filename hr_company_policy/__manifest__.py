@@ -17,7 +17,7 @@
 #############################################################################
 {
     'name': 'OpenHRMS Company Policy',
-    'version': '20.0.1.0.0',
+    'version': '20.0.1.0.1',
     'category': 'Human Resources',
     'summary': 'Manage Company Policies',
     'description': 'OpenHRMS Company Policies, hrms, policies',
@@ -39,7 +39,7 @@
         ],
     },
     'images': ['static/description/banner.jpg'],
-    'license': 'AGPL-3',
+    'license': 'LGPL-3',
     'installable': True,
     'auto_install': False,
     'application': False,

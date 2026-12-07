@@ -17,7 +17,7 @@
 #############################################################################
 {
     'name': 'Open HRMS Employee Info',
-    'version': '20.0.1.0.0',
+    'version': '20.0.1.0.1',
     'category': 'Human Resources',
     'summary': """Adding Advanced Fields In Employee Master""",
     'description': 'This module helps you to add more information '
@@ -31,6 +31,7 @@
     'data': [
         'security/ir.access.csv',
         'data/hr_employee_relation_data.xml',
+        'data/mail_template_data.xml',
         'data/ir_cron_data.xml',
         'views/hr_version_views.xml',
         'views/hr_employee_views.xml',

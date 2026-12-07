@@ -17,7 +17,7 @@
 #############################################################################
 {
     'name': 'Open HRMS Disciplinary Tracking',
-    'version': '20.0.1.0.0',
+    'version': '20.0.1.0.1',
     'category': 'Human Resources',
     'summary': """Employee Disciplinary Tracking Management""",
     'description': """The primary goal of disciplinary tracking is to ensure 
@@ -43,7 +43,7 @@
         'data/disciplinary_action_demo.xml',
     ],
     'images': ['static/description/banner.jpg'],
-    'license': 'AGPL-3',
+    'license': 'LGPL-3',
     'installable': True,
     'auto_install': False,
     'application': False,

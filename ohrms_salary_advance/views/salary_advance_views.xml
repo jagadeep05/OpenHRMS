@@ -130,7 +130,7 @@
         <field name="model">salary.advance</field>
         <field name="arch" type="xml">
             <search string="Search">
-                <field name="name" string="Salary Advance" filter_domain="['|',('name','ilike',self)]"/>
+                <field name="name" string="Salary Advance" filter_domain="[('name','ilike',self)]"/>
                 <field name="employee_id"/>
                 <field name="state"/>
                 <filter string="My Requests" domain="[('employee_id.user_id.id','=',uid)]" name="my_requests_filter"/>

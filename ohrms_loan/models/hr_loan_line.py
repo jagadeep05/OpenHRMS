@@ -95,7 +95,7 @@ class HrLoanLine(models.Model):
                 if template:
                     email_to = line.employee_id.work_email or (line.employee_id.user_id.email if line.employee_id.user_id else '') or ''
                     if email_to:
-                        template.send_mail(line.id, force_send=True, email_values={'email_to': email_to})
+                        template.send_mail(line.id, email_values={'email_to': email_to})
                     
         return res
 

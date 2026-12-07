@@ -6,6 +6,8 @@
             <field name="code">SAR</field>
             <field name="name">Advance Salary</field>
             <field name="category_id" ref="hr_payroll_community.DED"/>
+            <field name="condition_select">python</field>
+            <field name="condition_python">result = bool(inputs.SAR and inputs.SAR.amount)</field>
             <field name="amount_select">code</field>
             <field name="amount_python_compute">result = inputs.SAR and - (inputs.SAR.amount)</field>
             <field name="appears_on_payslip" eval="True"/>
@@ -15,6 +17,11 @@
             <field name="code">SAR</field>
             <field name="name">Salary Advance</field>
             <field name="input_id" ref="hr_payslip_rule_advance"/>
+        </record>
+        <!-- Recover advances on every structure based on BASE. The rule only
+             produces a line when the payslip has a SAR input. -->
+        <record id="hr_payroll_community.structure_base" model="hr.payroll.structure">
+            <field name="rule_ids" eval="[(4, ref('hr_payslip_rule_advance'))]"/>
         </record>
     </data>
 </odoo>

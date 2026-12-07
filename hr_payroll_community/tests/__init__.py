@@ -16,3 +16,4 @@
 #
 #############################################################################
 from . import test_hr_payroll_community
+from . import test_payroll_amounts

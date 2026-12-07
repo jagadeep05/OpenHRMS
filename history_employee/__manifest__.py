@@ -16,7 +16,7 @@
 #############################################################################
 {
     'name': 'Open HRMS Employee History',
-    'version': '20.0.1.0.0',
+    'version': '20.0.1.0.1',
     'category': 'Human Resources',
     'summary': 'Track various histories related to an employee',
     'description': """This module tracks the Job/Department History, Salary History,

@@ -59,6 +59,7 @@
                         <field name="device_ip"/>
                         <field name="port_number"/>
                         <field name="address_id"/>
+                        <field name="device_tz"/>
                         <field name="device_password"/>
                         <field name="company_id"/>
                     </group>

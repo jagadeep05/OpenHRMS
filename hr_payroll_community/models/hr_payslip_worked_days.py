@@ -53,6 +53,12 @@ class HrPayslipWorkedDays(models.Model):
     number_of_hours = fields.Float(
         string="Number of Hours", help="Number of hours worked"
     )
+    work_entry_type_id = fields.Many2one(
+        "hr.work.entry.type",
+        string="Work Entry Type",
+        help="Type of time off / work entry this line was computed from. "
+             "Its 'unpaid' flag and rate decide how much of the line is paid.",
+    )
     contract_id = fields.Many2one(
         "hr.version",
         required=True,

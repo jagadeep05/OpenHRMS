@@ -4,7 +4,7 @@
     <menuitem id="hr_announcement_menu_root"
               name="Announcements"
               groups="base.group_user"
-              web_icon="hr_reward_warning,static/description/icon.png"
+              web_icon="hr_reward_warning,static/src/img/app_icon.png"
               sequence="90"/>
 
     <!--  HR Announcements Menu  -->

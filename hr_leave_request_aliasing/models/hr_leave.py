@@ -92,9 +92,14 @@ class HrLeave(models.Model):
                 else:
                     start_date = fields.Date.context_today(self)
                     date_to = start_date
+            # Only real time-off types (v20 work entry types also cover
+            # attendance/overtime), for the employee's own country.
+            countries = (employee.company_id.country_id if employee
+                         else self.env.companies.country_id)
             leave_type = self.env['hr.work.entry.type'].sudo().search([
+                ('time_off_selectable', '=', True),
                 ('requires_allocation', '=', False),
-                ('country_id', 'in', self.env.companies.country_id.ids + [False]),
+                ('country_id', 'in', countries.ids + [False]),
             ], limit=1)
             custom_values.update({
                 'name': msg_subject,
@@ -120,5 +125,8 @@ class HrLeave(models.Model):
                 if responsible and responsible.partner_id:
                     record_sudo.message_subscribe(
                         partner_ids=responsible.partner_id.ids)
+            # leave_fast_create also skips the approval activity: schedule it
+            # so the approver actually gets a to-do.
+            record_sudo.activity_update()
 
         return record

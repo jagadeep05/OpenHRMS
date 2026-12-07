@@ -45,6 +45,7 @@ class HrLoanDeferment(models.TransientModel):
         installment and all future installments ahead by one month, and log
         the action in the chatter.
         """
+        self.loan_id._check_loan_manager()
         self.ensure_one()
         if not self.loan_line_id:
             raise UserError(_("Please select an installment to defer."))

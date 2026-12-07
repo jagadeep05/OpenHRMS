@@ -241,7 +241,12 @@ class HrEmployee(models.Model):
             return []
         history_items = []
 
-        emp = self.browse(employee_id)
+        emp = self.browse(employee_id).exists()
+        if not emp:
+            return []
+        # Record rules on hr.employee restrict to the user's allowed
+        # companies; the history logs have no company of their own.
+        emp.check_access('read')
         currency = (emp.company_id.currency_id or self.env.company.currency_id) if emp else self.env.company.currency_id
         symbol = currency.symbol or '₹'
         pos = currency.position or 'before'

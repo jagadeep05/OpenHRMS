@@ -69,7 +69,9 @@ class TaskReassign(models.TransientModel):
                     'description': task.description,
                 }
                 tasks.sudo().create(vals)
-            holiday._action_validate()
+            # Tasks are re-assigned: now run the normal approval, so double
+            # and multi-level validation still apply.
+            holiday.with_context(vacation_tasks_reassigned=True).action_approve()
 
     def cancel(self):
         """Cancel function for the tasks"""

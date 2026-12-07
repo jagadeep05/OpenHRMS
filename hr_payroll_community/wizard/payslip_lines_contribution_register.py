@@ -29,13 +29,14 @@ class PayslipLinesContributionRegister(models.TransientModel):
     date_from = fields.Date(
         help="Starting Date for Payslip Lines",
         required=True,
-        default=lambda self: fields.Date.today().replace(day=1),
+        default=lambda self: fields.Date.context_today(self).replace(day=1),
     )
     date_to = fields.Date(
         help="Ending Date for Payslip Lines",
         required=True,
         default=lambda self: (
-            fields.Date.today() + relativedelta(months=1, day=1, days=-1)
+            fields.Date.context_today(self)
+            + relativedelta(months=1, day=1, days=-1)
         ),
     )
 

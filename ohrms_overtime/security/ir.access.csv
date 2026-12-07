@@ -1,4 +1,8 @@
 id,name,model_id,group_id/id,operation,domain
-access_hr_overtime_user,hr.overtime.user,hr.overtime,base.group_user,crud,
-access_overtime_type_user,overtime.type_user,overtime.type,base.group_user,crud,
-access_overtime_type_rule_user,overtime.type_user.rule,overtime.type.rule,base.group_user,crud,
+access_hr_overtime_user,hr.overtime.user,hr.overtime,base.group_user,crud,"[('employee_id.user_id','=',user.id)]"
+access_hr_overtime_officer,hr.overtime.officer,hr.overtime,hr_holidays.group_hr_holidays_user,crud,
+access_hr_overtime_payroll,hr.overtime.payroll,hr.overtime,hr_payroll_community.group_hr_payroll_community_user,r,
+access_overtime_type_user,overtime.type_user,overtime.type,base.group_user,r,
+access_overtime_type_officer,overtime.type.officer,overtime.type,hr_holidays.group_hr_holidays_user,crud,
+access_overtime_type_rule_user,overtime.type_user.rule,overtime.type.rule,base.group_user,r,
+access_overtime_type_rule_officer,overtime.type.rule.officer,overtime.type.rule,hr_holidays.group_hr_holidays_user,crud,

@@ -15,11 +15,19 @@
 #    GNU LESSER GENERAL PUBLIC LICENSE (LGPL v3) for more details.
 #
 #############################################################################
-import pandas as pd
 from collections import defaultdict
 from datetime import timedelta, datetime, date
 from dateutil.relativedelta import relativedelta
 from odoo import api, fields, models, _
+
+
+def _birthday_in_year(birthday, year):
+    """Return the birthday in ``year``; 29 February becomes 28 February in
+    non-leap years instead of raising ValueError."""
+    try:
+        return birthday.replace(year=year)
+    except ValueError:
+        return birthday.replace(year=year, day=28)
 from odoo.exceptions import UserError
 from odoo.http import request
 from odoo.tools import float_utils
@@ -32,9 +40,6 @@ ROUNDING_FACTOR = 16
 class HrEmployee(models.Model):
     """ Inherit hr_employee to add birthday field and custom methods. """
     _inherit = 'hr.employee'
-
-    birthday = fields.Date(string='Date of Birth', groups="base.group_user",
-                           help="Birthday of employee")
 
     @api.model
     def attendance_manual(self, employee_ids=None):
@@ -170,24 +175,17 @@ class HrEmployee(models.Model):
             expense_domain,
             fields=['name', 'date', 'state', 'total_amount'])
         for line in expense:
-            if line['state'] == 'draft':
-                line['state'] = 'To Report'
-                line['color'] = '#17A2B8'
-            elif line['state'] == 'reported':
-                line['state'] = 'To Submit'
-                line['color'] = '#17A2B8'
-            elif line['state'] == 'submitted':
-                line['state'] = 'Submitted'
-                line['color'] = '#FFAC00'
-            elif line['state'] == 'approved':
-                line['state'] = 'Approved'
-                line['color'] = '#28A745'
-            elif line['state'] == 'done':
-                line['state'] = 'Done'
-                line['color'] = '#28A745'
-            else:
-                line['state'] = 'Refused'
-                line['color'] = 'red'
+            # Odoo 20 hr.expense states.
+            label, color = {
+                'draft': ('Draft', '#17A2B8'),
+                'submitted': ('Submitted', '#FFAC00'),
+                'approved': ('Approved', '#28A745'),
+                'posted': ('Posted', '#28A745'),
+                'in_payment': ('In Payment', '#28A745'),
+                'paid': ('Paid', '#28A745'),
+            }.get(line['state'], ('Refused', 'red'))
+            line['state'] = label
+            line['color'] = color
         lta_domain = [('state', 'in', ['confirm', 'validate1'])]
         if not self.env.user.has_group('hr.group_hr_manager'):
             lta_domain.append(('employee_id', '=', employee[0]['id']))
@@ -195,27 +193,29 @@ class HrEmployee(models.Model):
         if date_to: lta_domain.append(('request_date_from', '<=', date_to))
         leaves_to_approve = self.env['hr.leave'].sudo().search_count(lta_domain)
         today = datetime.strftime(datetime.today(), '%Y-%m-%d')
-        emp_cond = "" if self.env.user.has_group('hr.group_hr_manager') else f" and employee_id = {employee[0]['id']}"
-        query = f"""
+        is_manager = self.env.user.has_group('hr.group_hr_manager')
+        emp_cond = "" if is_manager else " and employee_id = %(employee_id)s"
+        emp_params = {} if is_manager else {'employee_id': employee[0]['id']}
+        query = """
         select count(id)
         from hr_leave
         WHERE (hr_leave.date_from::DATE,hr_leave.date_to::DATE) 
-        OVERLAPS ('{today}', '{today}') and
-        state='validate'{emp_cond}"""
+        OVERLAPS (%(start)s::date, %(end)s::date) and
+        state='validate'""" + emp_cond
         cr = self.env.cr
-        cr.execute(query)
+        cr.execute(query, dict(emp_params, start=today, end=today))
         leaves_today = cr.fetchall()
         first_day = date.today().replace(day=1)
         last_day = (date.today() + relativedelta(months=1, day=1)) - timedelta(
             1)
-        query = f"""
+        query = """
                 select count(id)
                 from hr_leave
                 WHERE (hr_leave.date_from::DATE,hr_leave.date_to::DATE) 
-                OVERLAPS ('{first_day}', '{last_day}')
-                and  state='validate'{emp_cond}"""
+                OVERLAPS (%(start)s::date, %(end)s::date)
+                and  state='validate'""" + emp_cond
         cr = self.env.cr
-        cr.execute(query)
+        cr.execute(query, dict(emp_params, start=first_day, end=last_day))
         leaves_this_month = cr.fetchall()
         alloc_domain = [('state', 'in', ['confirm', 'validate1'])]
         if not self.env.user.has_group('hr.group_hr_manager'):
@@ -253,10 +253,13 @@ class HrEmployee(models.Model):
         job_applications = self.env['hr.applicant'].sudo().search_count(job_domain)
         if employee:
             leave_domain = "h.state = 'validate'"
+            leave_params = []
             if date_from:
-                leave_domain += " and h.date_from >= '%s'" % date_from
+                leave_domain += " and h.date_from >= %s::date"
+                leave_params.append(date_from)
             if date_to:
-                leave_domain += " and h.date_to <= '%s 23:59:59'" % date_to
+                leave_domain += " and h.date_to < %s::date + interval '1 day'"
+                leave_params.append(date_to)
             else:
                 leave_domain += " and h.date_to <= now()::timestamp"
                 
@@ -268,7 +271,7 @@ class HrEmployee(models.Model):
                     where %s and e.id = %%s
                     group by e.id
                 """ % (leave_domain,)
-                self.env.cr.execute(sql, (employee[0]['id'],))
+                self.env.cr.execute(sql, (*leave_params, employee[0]['id']))
                 result = self.env.cr.dictfetchall()
                 broad_factor = result[0]['broad_factor'] if result and result[0]['broad_factor'] else 0
             else:
@@ -278,7 +281,7 @@ class HrEmployee(models.Model):
                     join hr_leave h on e.id = h.employee_id
                     where %s
                 """ % (leave_domain,)
-                self.env.cr.execute(sql)
+                self.env.cr.execute(sql, leave_params)
                 result = self.env.cr.dictfetchall()
                 broad_factor = result[0]['total'] if result and result[0]['total'] else 0
             if employee[0]['birthday']:
@@ -319,6 +322,12 @@ class HrEmployee(models.Model):
                     'expense_lines': expense,
                     'payslip_count': payslip_count
                 }
+                # Odoo 20 reads binary fields as {'content': <base64>, ...};
+                # the dashboard builds a data: URL, so pass the plain base64.
+                image = employee[0].get('image_1920')
+                if isinstance(image, dict):
+                    image = image.get('content')
+                data['image_1920'] = image or False
                 employee[0].update(data)
             return employee
         else:
@@ -332,30 +341,39 @@ class HrEmployee(models.Model):
         employee = self.env['hr.employee'].sudo().search([('user_id', '=', uid)],
                                                   limit=1)
         today = fields.Date.today()
+        birthday_domain = [('birthday', '!=', False)]
+        if not self.env.user.has_group('hr.group_hr_user'):
+            # Respect each employee's consent to show their birthday.
+            birthday_domain.append(('birthday_public_display', '=', True))
         birthday_employees = self.env['hr.employee'].sudo().search_read(
-            [('birthday', '!=', False)], fields=['id', 'name', 'birthday', 'department_id'], order='birthday ASC')
+            birthday_domain, fields=['id', 'name', 'birthday', 'department_id'], order='birthday ASC')
 
         filtered_birthdays = []
+        hide_year = not self.env.user.has_group('hr.group_hr_user')
         for emp in birthday_employees:
             if emp['birthday'].month == today.month and emp['birthday'].day == today.day:
                 emp['is_birthday'] = True
                 emp['days'] = 0
             else:
-                emp_birthday = emp['birthday'].replace(year=today.year)
+                emp_birthday = _birthday_in_year(emp['birthday'], today.year)
                 # If birthday already passed this year, next one is next year
                 if emp_birthday < today:
-                    emp_birthday = emp_birthday.replace(year=today.year + 1)
+                    emp_birthday = _birthday_in_year(emp['birthday'], today.year + 1)
                 emp['days'] = (emp_birthday - today).days
                 emp['is_birthday'] = False
+            if hide_year:
+                # Non-HR users only get the day and month (core shows
+                # consenting birthdays as "MMMM dd"), never the birth year.
+                emp['birthday'] = today + timedelta(days=emp['days'])
                 
             # Filter by date_range
             if date_from and date_to:
                 try:
                     df = fields.Date.from_string(date_from)
                     dt = fields.Date.from_string(date_to)
-                    emp_birthday_current_year = emp['birthday'].replace(year=df.year)
+                    emp_birthday_current_year = _birthday_in_year(emp['birthday'], df.year)
                     if emp_birthday_current_year < df:
-                        emp_birthday_current_year = emp_birthday_current_year.replace(year=df.year + 1)
+                        emp_birthday_current_year = _birthday_in_year(emp['birthday'], df.year + 1)
                     if df <= emp_birthday_current_year <= dt:
                         filtered_birthdays.append(emp)
                 except Exception:
@@ -487,6 +505,8 @@ class HrEmployee(models.Model):
     @api.model
     def get_dept_employee(self, date_from=None, date_to=None):
         """Retrieve the details of employees in each department."""
+        if not self.env.user.has_group('hr.group_hr_manager'):
+            return []
         cr = self.env.cr
         cr.execute(""" SELECT e.department_id, d.name, COUNT(e.id)
     FROM hr_employee_public e
@@ -578,9 +598,9 @@ class HrEmployee(models.Model):
             
         where_clause = "state = 'validate'"
         if date_from:
-            where_clause += f" and request_date_from >= '{date_from}'"
+            where_clause += " and request_date_from >= %(date_from)s::date"
         if date_to:
-            where_clause += f" and request_date_from <= '{date_to}'"
+            where_clause += " and request_date_from <= %(date_to)s::date"
             
         sql = f"""
         SELECT h.id, h.employee_id,h.department_id
@@ -598,7 +618,7 @@ class HrEmployee(models.Model):
         date_trunc('month', now())
         and h.department_id is not null
         """
-        self.env.cr.execute(sql)
+        self.env.cr.execute(sql, {'date_from': date_from, 'date_to': date_to})
         results = self.env.cr.dictfetchall()
         leave_lines = []
         for line in results:
@@ -614,9 +634,10 @@ class HrEmployee(models.Model):
             }
             leave_lines.append(vals)
         if leave_lines:
-            df = pd.DataFrame(leave_lines)
-            rf = df.groupby(['l_month', 'department']).sum()
-            result_lines = rf.to_dict('index')
+            result_lines = defaultdict(lambda: {'days': 0.0})
+            for leave_line in leave_lines:
+                key = (leave_line['l_month'], leave_line['department'])
+                result_lines[key]['days'] += leave_line['days']
             for month in month_list:
                 for line in result_lines:
                     if month.replace(' ', '') == line[0].replace(' ', ''):
@@ -666,6 +687,8 @@ class HrEmployee(models.Model):
                 'leave': 0
             }
             graph_result.append(vals)
+        if not employee:
+            return graph_result
         sql = """
                 SELECT h.id, h.employee_id
                      , extract('month' FROM y)::int AS leave_month
@@ -694,9 +717,9 @@ class HrEmployee(models.Model):
             }
             leave_lines.append(vals)
         if leave_lines:
-            df = pd.DataFrame(leave_lines)
-            rf = df.groupby(['l_month']).sum()
-            result_lines = rf.to_dict('index')
+            result_lines = defaultdict(lambda: {'days': 0.0})
+            for leave_line in leave_lines:
+                result_lines[leave_line['l_month']]['days'] += leave_line['days']
             for line in result_lines:
                 match = list(filter(
                     lambda d: d['l_month'].replace(' ', '') == line.replace(' ',
@@ -713,6 +736,8 @@ class HrEmployee(models.Model):
     @api.model
     def join_resign_trends(self, date_from=None, date_to=None):
         """Returns join/resign details of departments"""
+        if not self.env.user.has_group('hr.group_hr_manager'):
+            return []
         cr = self.env.cr
         month_list = []
         join_trend = []
@@ -776,6 +801,8 @@ class HrEmployee(models.Model):
     @api.model
     def get_attrition_rate(self, date_from=None, date_to=None):
         """Returns monthly wise attrition rate"""
+        if not self.env.user.has_group('hr.group_hr_manager'):
+            return []
         month_attrition = []
         monthly_join_resign = self.join_resign_trends()
         month_join = monthly_join_resign[0]['values']
@@ -909,11 +936,4 @@ class HrEmployee(models.Model):
             
         return graph_result
 
-
-class HrEmployeePublic(models.Model):
-    """ Inherit hr.employee.public to allow public profile access to birthday. """
-    _inherit = 'hr.employee.public'
-
-    birthday = fields.Date(string='Date of Birth', readonly=True,
-                           help="Birthday of employee")
 

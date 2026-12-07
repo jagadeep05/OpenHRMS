@@ -17,7 +17,7 @@
 #############################################################################
 {
     'name': 'Open HRMS Official Announcements',
-    'version': '20.0.1.0.0',
+    'version': '20.0.1.0.1',
     'category': 'Human Resources',
     'summary': """Manages Official Announcements""",
     'description': 'This module helps you to manage HR official announcements',

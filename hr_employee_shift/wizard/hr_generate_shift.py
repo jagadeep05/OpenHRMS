@@ -48,8 +48,9 @@ class HrGenerateShift(models.TransientModel):
             for employee in self.env['hr.employee'].search(
                     [('department_id', '=', self.hr_department.id)]):
                 if employee.shift_schedule:
-                    for shift_val in employee.shift_schedule:
-                        shift = shift_val.hr_shift
+                    # Rotate from the employee's most recent shift.
+                    shift = employee.shift_schedule.sorted(
+                        'start_date', reverse=True)[:1].hr_shift
                     start_date = self.start_date
                     end_date = self.end_date
                     shift_obj = self.env['resource.calendar'].search(
@@ -84,8 +85,9 @@ class HrGenerateShift(models.TransientModel):
         else:
             for employee in self.env['hr.employee'].search([]):
                 if employee.shift_schedule and employee.department_id:
-                    for shift_val in employee.shift_schedule:
-                        shift = shift_val.hr_shift
+                    # Rotate from the employee's most recent shift.
+                    shift = employee.shift_schedule.sorted(
+                        'start_date', reverse=True)[:1].hr_shift
                     start_date = self.start_date
                     end_date = self.end_date
                     shift_obj = self.env['resource.calendar'].search(

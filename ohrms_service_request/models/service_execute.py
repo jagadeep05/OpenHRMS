@@ -15,7 +15,8 @@
 #    GNU LESSER GENERAL PUBLIC LICENSE (LGPL v3) for more details.
 #
 #############################################################################
-from odoo import api, fields, models
+from odoo import _, api, fields, models
+from odoo.exceptions import UserError
 
 
 class ServiceExecute(models.Model):
@@ -76,6 +77,9 @@ class ServiceExecute(models.Model):
     def action_service_check(self):
         """ Change the state of the associated 'service.request' object to
             'check' and update the 'state_execute' field to 'check'."""
+        self.check_access('write')
+        if self.request_id.sudo().state != 'assign':
+            raise UserError(_("Only assigned service requests can be checked."))
         self.request_id.sudo().state = 'check'
         self.write({
             'state_execute': 'check'

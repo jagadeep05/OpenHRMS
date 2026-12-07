@@ -1,4 +1,3 @@
-/** @odoo-module **/
 
 import { EmployeeFormController } from "@hr/views/form_view";
 import { patch } from "@web/core/utils/patch";

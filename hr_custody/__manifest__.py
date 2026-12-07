@@ -17,7 +17,7 @@
 #############################################################################
 {
     'name': 'Open HRMS Custody',
-    'version': '20.0.1.0.0',
+    'version': '20.0.1.0.1',
     'category': 'Human Resources',
     'summary': """Manage the company properties""",
     'description': 'Manage the company properties when it is in '
@@ -33,6 +33,7 @@
         'data/ir_sequence_data.xml',
         'data/ir_cron_data.xml',
         'data/mail_template_data.xml',
+        'data/mail_template_reminder_data.xml',
         'wizard/property_return_reason_views.xml',
         'wizard/property_return_date_views.xml',
         'views/hr_custody_views.xml',

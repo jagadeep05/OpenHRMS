@@ -217,7 +217,7 @@
                                                         </div>
                                                     </div>
                                                     <a class="btn btn-outline-primary btn-sm flex-shrink-0 ms-2 d-flex align-items-center gap-1"
-                                                       target="_blank" t-attf-href="/web/content/#{resume.id}?download=true">
+                                                       target="_blank" t-attf-href="/web/content/#{resume.id}?download=true&amp;access_token=#{resume.sudo().access_token}">
                                                         <i class="fa fa-download"/> Download
                                                     </a>
                                                 </div>

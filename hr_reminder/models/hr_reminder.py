@@ -53,7 +53,7 @@ class HrReminder(models.Model):
                               help="Expiry date to expires out the reminder")
     company_id = fields.Many2one('res.company', string='Company',
                                  required=True, help="he company to which this reminder belongs.",
-                                 default=lambda self: self.env.user.company_id)
+                                 default=lambda self: self.env.company)
 
     @api.onchange('model_id')
     def _onchange_model_id(self):

@@ -16,7 +16,7 @@
 #
 #############################################################################
 from odoo import api, fields, models, _
-from odoo.exceptions import ValidationError, UserError
+from odoo.exceptions import AccessError, ValidationError, UserError
 
 
 class ServiceRequest(models.Model):
@@ -48,6 +48,9 @@ class ServiceRequest(models.Model):
                              tracking=True, help="Stages of serice")
     service_executor_id = fields.Many2one('hr.employee',
                                           string='Assigned To', tracking=True,
+                                          domain=lambda self: [(
+                                              'user_id.all_group_ids', 'in',
+                                              self.env.ref('ohrms_service_request.service_group_executor').ids)],
                                           help="Employee- executor for "
                                                "this service")
     read_only = fields.Boolean(string="Check field",
@@ -144,9 +147,28 @@ class ServiceRequest(models.Model):
             'type': 'ir.actions.act_window',
         }
 
+    def _is_service_manager(self):
+        user = self.env.user
+        return self.env.su or user.has_group('hr.group_hr_manager') or \
+            user.has_group('hr_attendance.group_hr_attendance_manager')
+
+    def _check_service_manager(self):
+        """Server-side guard: view ``groups`` only hide buttons."""
+        if not self._is_service_manager():
+            raise AccessError(_("Only service managers can approve, assign or reject service requests."))
+
+    def write(self, vals):
+        if not self._is_service_manager():
+            if 'state' in vals or any(rec.state != 'draft' for rec in self):
+                raise AccessError(_("Only draft service requests can be modified."))
+        return super().write(vals)
+
     def action_submit_reg(self):
         """ Change the state of the service request to 'requested'."""
         self.ensure_one()
+        self.check_access('write')
+        if self.state != 'draft':
+            raise UserError(_("Only draft service requests can be submitted."))
         self.sudo().write({
             'state': 'requested'
         })
@@ -155,9 +177,16 @@ class ServiceRequest(models.Model):
     def action_assign_executor(self):
         """ Change the state of the service request to 'assign'."""
         self.ensure_one()
+        self._check_service_manager()
         if not self.service_executor_id:
             raise ValidationError(
                 _("Select Executer For the Requested Service"))
+        executor_user = self.service_executor_id.sudo().user_id
+        if not executor_user or not executor_user.has_group(
+                'ohrms_service_request.service_group_executor'):
+            raise ValidationError(_(
+                "%s must be a user in the Service Executor group to be "
+                "assigned this request.", self.service_executor_id.name))
         self.write({
             'state': 'assign'
         })
@@ -187,7 +216,12 @@ class ServiceRequest(models.Model):
     def action_service_check(self):
         """Change the state of the service request and its related executions to 'check'."""
         self.ensure_one()
-        self.write({
+        is_executor = self.sudo().service_executor_id.user_id == self.env.user
+        if not (self._is_service_manager() or is_executor):
+            raise AccessError(_("Only the assigned executor can mark this service as done."))
+        if self.state != 'assign':
+            raise UserError(_("Only assigned service requests can be checked."))
+        self.sudo().write({
             'state': 'check'
         })
         self.execution_ids.sudo().write({
@@ -205,7 +239,10 @@ class ServiceRequest(models.Model):
 
     def action_service_approval(self):
         """Approve the service request"""
+        self._check_service_manager()
         for record in self:
+            if record.employee_id.user_id == self.env.user and not self.env.su:
+                raise AccessError(_("You cannot approve your own service request."))
             record.execution_ids.sudo().state_execute = 'approved'
             record.write({
                 'state': 'approved'
@@ -214,6 +251,7 @@ class ServiceRequest(models.Model):
 
     def action_service_rejection(self):
         """Reject the service request."""
+        self._check_service_manager()
         self.write({
             'state': 'reject'
         })

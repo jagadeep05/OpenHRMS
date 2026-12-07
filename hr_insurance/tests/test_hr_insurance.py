@@ -39,12 +39,6 @@ class TestHrInsurance(TransactionCase):
         cls.group_hr_manager = cls.env.ref('hr.group_hr_manager')
 
         # Test Users
-        cls.user_employee = cls.env['res.users'].create({
-            'name': 'Test Regular User',
-            'login': 'test_reg_user',
-            'email': 'reg_user@example.com',
-            'group_ids': [(6, 0, [cls.group_user.id])],
-        })
         cls.user_officer = cls.env['res.users'].create({
             'name': 'Test HR Officer',
             'login': 'test_hr_officer',
@@ -65,11 +59,21 @@ class TestHrInsurance(TransactionCase):
         })
 
         # Test Employee
+        # Create the employee first, then bind the user to it with the core
+        # ``create_employee_id`` flag, so modules that auto-create an
+        # employee per user (oh_employee_creation_from_user) don't create a
+        # second one for the same user.
         cls.employee = cls.env['hr.employee'].create({
             'name': 'Insurance Test Employee',
             'work_email': 'ins_employee@example.com',
-            'user_id': cls.user_employee.id,
             'company_id': cls.company.id,
+        })
+        cls.user_employee = cls.env['res.users'].create({
+            'name': 'Test Regular User',
+            'login': 'test_reg_user',
+            'email': 'reg_user@example.com',
+            'group_ids': [(6, 0, [cls.group_user.id])],
+            'create_employee_id': cls.employee.id,
         })
         cls.contract = cls.employee.version_id
         cls.structure_base = cls.env.ref('hr_payroll_community.structure_base')
@@ -81,8 +85,20 @@ class TestHrInsurance(TransactionCase):
             cls.contract.write({
                 'wage': 5000.0,
                 'struct_id': cls.structure_base.id,
-                'date_start': cls.date_from - timedelta(days=60),
+                # date_start is a non-stored compute in v20.
+                'contract_date_start': cls.date_from - timedelta(days=60),
             })
+        # With payroll accounting installed, confirming a payslip posts an
+        # entry: give BASIC a balanced pair of accounts.
+        if 'account_debit_id' in cls.env['hr.salary.rule']._fields:
+            Account = cls.env['account.account']
+            expense = Account.create({'name': 'Ins Salaries', 'code': 'TINS5SAL',
+                                      'account_type': 'expense'})
+            payable = Account.create({'name': 'Ins Payable', 'code': 'TINS5PAY',
+                                      'account_type': 'liability_payable',
+                                      'reconcile': True})
+            cls.env.ref('hr_payroll_community.hr_rule_basic').write({
+                'account_debit_id': expense.id, 'account_credit_id': payable.id})
 
         # Test Insurance Policies
         cls.policy_monthly = cls.env['insurance.policy'].create({

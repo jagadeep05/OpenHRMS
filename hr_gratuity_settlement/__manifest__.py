@@ -17,7 +17,7 @@
 #############################################################################
 {
     'name': 'Open HRMS Gratuity Settlement',
-    'version': '20.0.1.0.0',
+    'version': '20.0.1.0.1',
     'category': 'Human Resources',
     'summary': """Employee Gratuity Settlement""",
     'description': """This module provides an option to create Gratuity 

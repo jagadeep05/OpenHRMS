@@ -16,7 +16,7 @@
 #
 #############################################################################
 from odoo import api, fields, models, _
-from odoo.exceptions import UserError
+from odoo.exceptions import AccessError, UserError
 
 
 class LeaveValidationStatus(models.Model):
@@ -35,6 +35,17 @@ class LeaveValidationStatus(models.Model):
                                        help="Status of leave approval")
     leave_comments = fields.Text(string='Comments',
                                  help="Comments regarding the request")
+
+    def write(self, vals):
+        """Validators who are not Time Off officers may only edit the
+        comment on their own line; approval goes through action_approve."""
+        if not self.env.su and not self.env.user.has_group(
+                'hr_holidays.group_hr_holidays_user'):
+            if set(vals) - {'leave_comments'} or self.filtered(
+                    lambda v: v.user_id != self.env.user):
+                raise AccessError(_(
+                    "You can only edit the comment on your own approval line."))
+        return super().write(vals)
 
     @api.onchange('user_id')
     def _onchange_user_id(self):

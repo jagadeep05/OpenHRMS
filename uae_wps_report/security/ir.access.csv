@@ -1,3 +1,7 @@
 id,name,model_id,group_id/id,operation,domain
-access_wps_report_user,WPS Report User,wps.report,base.group_user,crud,
-access_wps_agent_user,WPS Agent User,wps.agent,base.group_user,crud,
+access_wps_report_payroll_manager,WPS Report Payroll Manager,wps.report,hr_payroll_community.group_hr_payroll_community_manager,crud,
+access_wps_report_account_manager,WPS Report Accounting Manager,wps.report,account.group_account_manager,crud,
+access_wps_agent_hr_user,WPS Agent HR User,wps.agent,hr.group_hr_user,r,
+access_wps_agent_payroll_user,WPS Agent Payroll User,wps.agent,hr_payroll_community.group_hr_payroll_community_user,r,
+access_wps_agent_payroll_manager,WPS Agent Payroll Manager,wps.agent,hr_payroll_community.group_hr_payroll_community_manager,crud,
+access_wps_agent_account_manager,WPS Agent Accounting Manager,wps.agent,account.group_account_manager,crud,

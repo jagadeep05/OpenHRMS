@@ -18,7 +18,7 @@
 import time
 from datetime import datetime
 from odoo import exceptions
-from odoo.exceptions import UserError
+from odoo.exceptions import AccessError, UserError
 from odoo import api, fields, models, _
 
 
@@ -42,7 +42,7 @@ class SalaryAdvance(models.Model):
                                   default=_default_employee_id,
                                   tracking=True)
     date = fields.Date(string='Date', required=True,
-                       default=lambda self: fields.Date.today(),
+                       default=fields.Date.context_today,
                        help="Submit date of the advanced salary.",
                        tracking=True)
     reason = fields.Text(string='Reason', help="Reason for the advance salary"
@@ -74,7 +74,7 @@ class SalaryAdvance(models.Model):
                                            help='Running contract of the employee.')
                                            
     # --- New Computed Balances ---
-    monthly_wage = fields.Monetary(string="Monthly Wage", compute='_compute_advance_limits', store=True, compute_sudo=True,
+    monthly_wage = fields.Monetary(string="Monthly Wage", compute='_compute_monthly_wage', store=True, compute_sudo=True,
                                    help="The monthly wage of the employee based on their active contract.")
     maximum_allowed = fields.Monetary(string="Maximum Allowed", compute='_compute_advance_limits', compute_sudo=True,
                                       help="The maximum advance amount allowed based on company policy.")
@@ -90,6 +90,8 @@ class SalaryAdvance(models.Model):
     
     payslip_input_ids = fields.One2many('hr.payslip.input', 'advance_id', string="Payslip Inputs",
                                         help="Payslip inputs linking this advance to payslips.")
+    deduction_ids = fields.One2many('salary.advance.deduction', 'advance_id', string="Deductions",
+                                    help="Amounts recovered from confirmed payslips.")
     payslip_ids = fields.Many2many('hr.payslip', string="Payslips", compute='_compute_payslip_ids',
                                    help="Payslips that include deductions for this advance.")
     payslip_count = fields.Integer(string="Payslip Count", compute='_compute_payslip_count',
@@ -128,9 +130,21 @@ class SalaryAdvance(models.Model):
                 vals['name'] = self.env['ir.sequence'].next_by_code('salary.advance.seq') or _('New')
         return super(SalaryAdvance, self).create(vals_list)
 
+    def _is_advance_manager(self):
+        return self.env.su or self.env.user.has_group('hr.group_hr_manager')
+
+    def _is_advance_officer(self):
+        return self._is_advance_manager() or self.env.user.has_group('hr.group_hr_user') \
+            or self.env.user.has_group('account.group_account_user')
+
     def write(self, vals):
         if 'payment_ids' in vals and not vals['payment_ids']:
             vals.pop('payment_ids')
+        # View ``groups`` only hide buttons: enforce the workflow on the server.
+        if 'state' in vals and not self._is_advance_manager():
+            raise AccessError(_("You cannot change the status of a salary advance directly."))
+        if not self._is_advance_officer() and any(rec.state != 'draft' for rec in self):
+            raise AccessError(_("Only draft salary advance requests can be modified."))
         return super(SalaryAdvance, self).write(vals)
 
     @api.depends('employee_id', 'date')
@@ -139,16 +153,30 @@ class SalaryAdvance(models.Model):
         for rec in self:
             if rec.employee_id and rec.date:
                 # Find active contract on the request date
+                # Version in force on the request date, inside a running
+                # contract (date_start/date_end are non-stored in v20).
                 contracts = self.env['hr.version'].sudo().search([
                     ('employee_id', '=', rec.employee_id.id),
-                    ('date_start', '<=', rec.date),
-                    '|', ('date_end', '=', False), ('date_end', '>=', rec.date)
-                ], limit=1)
+                    ('date_version', '<=', rec.date),
+                    ('contract_date_start', '!=', False),
+                    ('contract_date_start', '<=', rec.date),
+                    '|', ('contract_date_end', '=', False),
+                    ('contract_date_end', '>=', rec.date),
+                ], order='date_version desc', limit=1)
                 rec.employee_contract_id = contracts.id if contracts else False
             else:
                 rec.employee_contract_id = False
 
-    @api.depends('employee_id', 'company_id', 'employee_contract_id')
+    @api.depends('employee_contract_id')
+    def _compute_monthly_wage(self):
+        """Stored wage snapshot of the employee's running version."""
+        for rec in self:
+            rec.monthly_wage = rec.employee_contract_id.sudo().wage \
+                if rec.employee_contract_id else 0.0
+
+    @api.depends('employee_id', 'company_id', 'employee_contract_id',
+                 'company_id.salary_advance_max_percent',
+                 'company_id.salary_advance_max_amount')
     def _compute_advance_limits(self):
         """
         Computes the eligible advance limits for the employee based on company policies.
@@ -156,12 +184,8 @@ class SalaryAdvance(models.Model):
         and already outstanding advance balances.
         """
         for rec in self:
-            if rec.employee_contract_id:
-                wage = rec.employee_contract_id.sudo().wage
-            else:
-                wage = 0.0
-                
-            rec.monthly_wage = wage
+            wage = rec.employee_contract_id.sudo().wage \
+                if rec.employee_contract_id else 0.0
             max_percent = rec.company_id.salary_advance_max_percent or 100.0
             max_fixed = rec.company_id.salary_advance_max_amount or 0.0
             
@@ -172,10 +196,12 @@ class SalaryAdvance(models.Model):
                 rec.maximum_allowed = allowed_by_percent
                 
             if rec.employee_id:
+                # Submitted requests count too, otherwise several requests
+                # submitted together can each pass the limit.
                 other_advances = self.search([
                     ('employee_id', '=', rec.employee_id.id),
-                    ('id', '!=', rec.id if rec.id else False),
-                    ('state', 'in', ['approved', 'paid'])
+                    ('id', '!=', rec._origin.id or False),
+                    ('state', 'in', ['submitted', 'approved', 'paid'])
                 ])
                 rec.already_outstanding = sum(other_advances.mapped('balance_amount'))
             else:
@@ -183,7 +209,7 @@ class SalaryAdvance(models.Model):
                 
             rec.eligible_amount = max(0.0, rec.maximum_allowed - rec.already_outstanding)
 
-    @api.depends('advance', 'payslip_input_ids.amount', 'payslip_input_ids.payslip_id.state')
+    @api.depends('advance', 'deduction_ids.amount', 'deduction_ids.payslip_id.state')
     def _compute_deducted_amount(self):
         """
         Calculates the total amount deducted from confirmed payslips and updates
@@ -193,11 +219,9 @@ class SalaryAdvance(models.Model):
             # Calculate total deductions from confirmed payslips linked to this advance
             deducted = 0.0
             if rec.id:
-                inputs = self.env['hr.payslip.input'].sudo().search([
-                    ('advance_id', '=', rec.id),
-                    ('payslip_id.state', 'in', ['done', 'paid'])
-                ])
-                deducted = sum(inputs.mapped('amount'))
+                deductions = rec.sudo().deduction_ids.filtered(
+                    lambda d: d.payslip_id.state in ('done', 'paid'))
+                deducted = sum(deductions.mapped('amount'))
             rec.deducted_amount = deducted
             rec.balance_amount = rec.advance - rec.deducted_amount
 
@@ -205,8 +229,9 @@ class SalaryAdvance(models.Model):
         """Compute the payslips related to this salary advance."""
         for rec in self:
             if rec.id:
-                inputs = self.env['hr.payslip.input'].sudo().search([('advance_id', '=', rec.id)])
-                rec.payslip_ids = inputs.mapped('payslip_id')
+                inputs = self.env['hr.payslip.input'].sudo().search(
+                    ['|', ('advance_id', '=', rec.id), ('advance_ids', 'in', rec.id)])
+                rec.payslip_ids = inputs.mapped('payslip_id') | rec.sudo().deduction_ids.payslip_id
             else:
                 rec.payslip_ids = False
 
@@ -291,13 +316,21 @@ class SalaryAdvance(models.Model):
         checks if the requested amount is within eligible limits, and verifies multiple
         active advance policies.
         """
+        self.check_access('write')
         for rec in self:
+            if rec.state != 'draft':
+                raise exceptions.UserError(_('Only draft requests can be submitted.'))
+            if not rec.company_id.salary_advance_enabled:
+                raise exceptions.UserError(_('Salary advances are disabled for %s.', rec.company_id.name))
             if not rec.employee_contract_id:
                 raise exceptions.UserError(_('An active contract is required to submit a salary advance.'))
 
             min_days = rec.company_id.salary_advance_min_days
             if min_days > 0:
-                start_date = rec.employee_id.create_date.date()
+                # Service starts with the first contract, not with the
+                # creation of the employee record.
+                start_date = rec.employee_id.sudo().first_contract_date \
+                    or rec.employee_contract_id.contract_date_start
                 if start_date:
                     employment_days = (rec.date - start_date).days
                     if employment_days < min_days:
@@ -309,16 +342,31 @@ class SalaryAdvance(models.Model):
                 raise exceptions.UserError(_('The requested amount exceeds the remaining eligible amount for this employee.'))
             if not rec.company_id.salary_advance_multiple_active and rec.already_outstanding > 0:
                 raise exceptions.UserError(_('This company does not allow multiple active advances.'))
-            rec.state = 'submitted'
+            rec.sudo().state = 'submitted'
 
     def action_approve(self):
         """
         Approves the salary advance request. Ensures that the payment journal and 
         employee advance account are configured before approving.
         """
+        if not self._is_advance_manager():
+            raise AccessError(_("Only HR managers can approve salary advances."))
         for rec in self:
+            if rec.state != 'submitted':
+                raise exceptions.UserError(_('Only submitted requests can be approved.'))
             if not rec.journal_id or not rec.receivable_account_id:
                 raise exceptions.UserError(_('Please configure the Payment Journal and Employee Advance Account before approving.'))
+            # Limits may have changed since submission (other approvals,
+            # wage changes): check them again.
+            rec.invalidate_recordset(
+                ['maximum_allowed', 'already_outstanding', 'eligible_amount'])
+            currency = rec.currency_id or rec.company_id.currency_id
+            if currency.compare_amounts(rec.advance, rec.eligible_amount) > 0:
+                raise exceptions.UserError(_(
+                    'The requested amount exceeds the remaining eligible amount for %s.',
+                    rec.employee_id.name))
+            if not rec.company_id.salary_advance_multiple_active and rec.already_outstanding > 0:
+                raise exceptions.UserError(_('This company does not allow multiple active advances.'))
             rec.state = 'approved'
 
     def action_cancel(self):
@@ -326,7 +374,10 @@ class SalaryAdvance(models.Model):
         Cancels the salary advance request. Prevents cancellation if the advance
         has already been paid to the employee.
         """
+        self.check_access('write')
         for rec in self:
-            if rec.state == 'paid':
+            if rec.state in ('paid', 'closed'):
                 raise exceptions.UserError(_('You cannot cancel an advance that has already been paid.'))
-            rec.state = 'cancelled'
+            if rec.state == 'approved' and not self._is_advance_officer():
+                raise AccessError(_("Only HR officers can cancel an approved salary advance."))
+            rec.sudo().state = 'cancelled'

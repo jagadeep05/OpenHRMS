@@ -23,6 +23,8 @@ import threading
 from threading import Thread
 import time
 import pytz
+
+from odoo.addons.base.models.res_partner import _tz_get
 from odoo import _, api, fields, models
 from odoo.modules.registry import Registry
 from odoo.exceptions import UserError, ValidationError
@@ -70,8 +72,23 @@ class BiometricDeviceDetails(models.Model):
     live_capture_start_time = fields.Datetime('Live Capture Time',
                                               help='The Time When Live '
                                                    'Capture Enabled')
+    device_tz = fields.Selection(
+        _tz_get, string='Device Timezone',
+        default=lambda self: self.env.user.tz or 'UTC',
+        help="Timezone the device clock runs in. Punch times are converted "
+             "from this timezone to UTC (not the timezone of whoever runs "
+             "the import or the scheduled job).")
     device_password = fields.Integer(string='Password',
+                                     groups='hr_attendance.group_hr_attendance_manager',
                                      help='Enter the device password')
+
+    def _device_time_to_utc(self, device_dt):
+        """Convert a naive device timestamp to a naive UTC datetime."""
+        self.ensure_one()
+        local_tz = pytz.timezone(self.device_tz or 'UTC')
+        # is_dst=False: never raise on ambiguous/non-existent DST times.
+        local_dt = local_tz.localize(device_dt, is_dst=False)
+        return local_dt.astimezone(pytz.utc).replace(tzinfo=None)
 
     def device_connect(self, zk):
         """Function for connecting the device with Odoo"""
@@ -115,7 +132,7 @@ class BiometricDeviceDetails(models.Model):
                 try:
                     # Connecting with the device
                     zk = ZK(machine_ip, port=zk_port, timeout=30,
-                            password=self.device_password, force_udp=False, ommit_ping=False)
+                            password=info.device_password, force_udp=False, ommit_ping=False)
                 except NameError:
                     raise UserError(_(
                         "Please install it with 'pip3 install pyzk'."))
@@ -127,13 +144,17 @@ class BiometricDeviceDetails(models.Model):
                         # Clearing data in the device
                         conn.clear_attendance()
                         # Clearing data from attendance log
-                        self.env.cr.execute(
-                            """delete from zk_machine_attendance""")
+                        # Only this device's logs (same address and company),
+                        # not every device's attendance log.
+                        self.env['zk.machine.attendance'].search([
+                            ('address_id', '=', info.address_id.id),
+                            ('company_id', '=', info.company_id.id),
+                        ]).unlink()
                         current_time = fields.Datetime.now().strftime(
                             '%Y-%m-%d %H:%M:%S')
                         message = (f'Attendances Are cleared from the Device on'
                                    f' {current_time} By {self.env.user.name}')
-                        self.message_post(body=message)
+                        info.message_post(body=message)
                         conn.disconnect()
                     else:
                         raise UserError(
@@ -157,170 +178,153 @@ class BiometricDeviceDetails(models.Model):
             try:
                 # Connecting with the device with the ip and port provided
                 zk = ZK(machine_ip, port=zk_port, timeout=15,
-                        password=self.device_password,
+                        password=info.device_password,
                         force_udp=False, ommit_ping=False)
             except NameError:
                 raise UserError(
                     _("Pyzk module not Found. Please install it"
                       "with 'pip3 install pyzk'."))
             conn = self.device_connect(zk)
-            if conn:
-                try:
-                    self.get_device_information(zk_conn=conn)
-                except Exception as e:
-                    _logger.warning("Could not fetch device details: %s", e)
-                conn.disable_device()
-                self.get_all_users()
-                self.action_set_timezone()
+            if not conn:
+                raise UserError(_("Please Check the Connection"))
+            try:
+                info.get_device_information(zk_conn=conn)
+            except Exception as e:
+                _logger.warning("Could not fetch device details: %s", e)
+            # Lock the device while reading, and always unlock it again so
+            # employees can keep punching even if the import fails.
+            conn.disable_device()
+            try:
+                info.get_all_users()
+                info.action_set_timezone()
                 user = conn.get_users()
-                # get All Fingerprints
-                fingers = conn.get_templates()
-                for use in user:
-                    for finger in fingers:
-                        if finger.uid == use.uid:
-                            templates = conn.get_user_template(uid=use.uid,
-                                                               temp_id=finger.fid,
-                                                               user_id=use.user_id)
-                            hex_data = templates.template.hex()
-                            # Convert hex data to binary
-                            binary_data = binascii.unhexlify(hex_data)
-                            base64_data = base64.b64encode(binary_data).decode(
-                                'utf-8')
-                            employee = self.env['hr.employee'].search(
-                                [('device_id_num', '=', use.user_id),('company_id', '=', info.company_id.id)])
-                            employee.write({
-                                'device_id': self.id,
-                            })
-                            if str(finger.fid) in employee.fingerprint_ids.mapped(
-                                    'finger_id'):
-                                employee.fingerprint_ids.search(
-                                    [('finger_id', '=', finger.fid)]).update({
-                                    'finger_template': base64_data,
-                                })
-                            else:
-                                employee.fingerprint_ids.create({
-                                    'finger_template': base64_data,
-                                    'finger_id': finger.fid,
-                                    'employee_id': employee.id,
-                                    'filename': f'{employee.name}-finger-{finger.fid}'
-                                })
-                # get all attendances
+                info._sync_fingerprints(conn, user)
                 attendance = conn.get_attendance()
-                if attendance:
-                    attendance = sorted(
-                        attendance,
-                        key=lambda a: getattr(a, 'timestamp', None) or datetime.datetime.min
-                    )
-                    for each in attendance:
-                        atten_time = each.timestamp
-                        local_tz = pytz.timezone(
-                            self.env.user.partner_id.tz or 'GMT')
-                        local_dt = local_tz.localize(atten_time, is_dst=None)
-                        utc_dt = local_dt.astimezone(pytz.utc)
-                        utc_dt = utc_dt.strftime("%Y-%m-%d %H:%M:%S")
-                        atten_time = datetime.datetime.strptime(
-                            utc_dt, "%Y-%m-%d %H:%M:%S")
-                        atten_time = fields.Datetime.to_string(atten_time)
-                        for uid in user:
-                            if uid.user_id == each.user_id:
-                                get_user_id = self.env['hr.employee'].search(
-                                    [('device_id_num', '=', each.user_id), ('company_id', '=', info.company_id.id)])
-                                if get_user_id:
-                                    duplicate_atten_ids = zk_attendance.search(
-                                        [('device_id_num', '=', each.user_id),
-                                         ('punching_time', '=', atten_time),
-                                         ('company_id', '=', info.company_id.id)])
-                                    if not duplicate_atten_ids:
-                                        zk_attendance.create({
-                                            'employee_id': get_user_id.id,
-                                            'device_id_num': each.user_id,
-                                            'attendance_type': str(each.status),
-                                            'punch_type': str(each.punch),
-                                            'punching_time': atten_time,
-                                            'address_id': info.address_id.id,
-                                            'company_id': info.company_id.id
-                                        })
-                                        att_var = hr_attendance.search([
-                                            ('employee_id', '=', get_user_id.id),
-                                            ('check_out', '=', False)
-                                        ], order='check_in desc', limit=1)
-                                        try:
-                                            if each.punch == 0:  # check-in
-                                                if not att_var:
-                                                    hr_attendance.create({
-                                                        'employee_id': get_user_id.id,
-                                                        'check_in': atten_time,
-                                                        'in_mode': 'technical',
-                                                    })
-                                            elif each.punch == 1:  # check-out
-                                                if att_var and atten_time >= att_var.check_in:
-                                                    att_var.write({
-                                                        'check_out': atten_time,
-                                                        'out_mode': 'technical',
-                                                    })
-                                                elif not att_var:
-                                                    hr_attendance.create({
-                                                        'employee_id': get_user_id.id,
-                                                        'check_in': atten_time,
-                                                        'check_out': atten_time,
-                                                        'in_mode': 'technical',
-                                                        'out_mode': 'technical',
-                                                    })
-                                        except Exception as err:
-                                            _logger.warning(
-                                                "Failed to sync hr.attendance for employee %s (%s): %s",
-                                                get_user_id.name, atten_time, err
-                                            )
-                                else:
-                                    employee = self.env['hr.employee'].create({
-                                        'device_id_num': each.user_id,
-                                        'device_id': self.id,
-                                        'name': uid.name,
-                                        'company_id': self.company_id.id
-                                    })
-                                    zk_attendance.create({
-                                        'employee_id': employee.id,
-                                        'device_id_num': each.user_id,
-                                        'attendance_type': str(each.status),
-                                        'punch_type': str(each.punch),
-                                        'punching_time': atten_time,
-                                        'address_id': info.address_id.id,
-                                        'company_id': self.company_id.id
-                                    })
-                                    try:
-                                        if each.punch == 0:
-                                            hr_attendance.create({
-                                                'employee_id': employee.id,
-                                                'check_in': atten_time,
-                                                'in_mode': 'technical',
-                                            })
-                                        elif each.punch == 1:
-                                            hr_attendance.create({
-                                                'employee_id': employee.id,
-                                                'check_in': atten_time,
-                                                'check_out': atten_time,
-                                                'in_mode': 'technical',
-                                                'out_mode': 'technical',
-                                            })
-                                    except Exception as err:
-                                        _logger.warning(
-                                            "Failed to sync hr.attendance for new employee %s (%s): %s",
-                                            employee.name, atten_time, err
-                                        )
-                    if not self.is_live_capture:
-                        current_time = fields.Datetime.now().strftime(
-                            '%Y-%m-%d %H:%M:%S')
-                        message = (f'Downloaded data from the device on '
-                                   f'{current_time} by {self.env.user.name}')
-                        self.message_post(body=message)
-                    conn.disconnect()
-                    return True
-                else:
+                if not attendance:
                     zk.test_voice(index=4)
                     raise UserError(_('Unable to get the attendance log, please'
-                                      'try again later.'))
-            else:
-                raise UserError(_("Please Check the Connection"))
+                                      ' try again later.'))
+                attendance = sorted(
+                    attendance,
+                    key=lambda a: getattr(a, 'timestamp', None) or datetime.datetime.min
+                )
+                users_by_id = {u.user_id: u for u in user}
+                for each in attendance:
+                    device_user = users_by_id.get(each.user_id)
+                    if not device_user:
+                        continue
+                    atten_dt = info._device_time_to_utc(each.timestamp)
+                    atten_time = fields.Datetime.to_string(atten_dt)
+                    employee = self.env['hr.employee'].search(
+                        [('device_id_num', '=', each.user_id),
+                         ('company_id', '=', info.company_id.id)], limit=1)
+                    if employee and zk_attendance.search_count(
+                            [('device_id_num', '=', each.user_id),
+                             ('punching_time', '=', atten_time),
+                             ('company_id', '=', info.company_id.id)]):
+                        continue
+                    if not employee:
+                        employee = self.env['hr.employee'].create({
+                            'device_id_num': each.user_id,
+                            'device_id': info.id,
+                            'name': device_user.name,
+                            'company_id': info.company_id.id,
+                        })
+                    zk_attendance.create({
+                        'employee_id': employee.id,
+                        'device_id_num': each.user_id,
+                        'attendance_type': str(each.status),
+                        'punch_type': str(each.punch),
+                        'punching_time': atten_time,
+                        'address_id': info.address_id.id,
+                        'company_id': info.company_id.id,
+                    })
+                    info._sync_hr_attendance(employee, each.punch, atten_dt)
+                if not info.is_live_capture:
+                    current_time = fields.Datetime.now().strftime(
+                        '%Y-%m-%d %H:%M:%S')
+                    message = (f'Downloaded data from the device on '
+                               f'{current_time} by {self.env.user.name}')
+                    info.message_post(body=message)
+            finally:
+                try:
+                    conn.enable_device()
+                    conn.disconnect()
+                except Exception as err:
+                    _logger.warning("Could not release device %s: %s",
+                                    info.name, err)
+        return True
+
+    def _sync_fingerprints(self, conn, device_users):
+        """Copy the device's fingerprint templates to the matching employees
+        of this device's company."""
+        self.ensure_one()
+        fingers = conn.get_templates()
+        for use in device_users:
+            employee = self.env['hr.employee'].search(
+                [('device_id_num', '=', use.user_id),
+                 ('company_id', '=', self.company_id.id)], limit=1)
+            if not employee:
+                continue
+            employee.device_id = self.id
+            for finger in fingers:
+                if finger.uid != use.uid:
+                    continue
+                templates = conn.get_user_template(uid=use.uid,
+                                                   temp_id=finger.fid,
+                                                   user_id=use.user_id)
+                base64_data = base64.b64encode(
+                    binascii.unhexlify(templates.template.hex())).decode('utf-8')
+                # Only this employee's template for this finger.
+                existing = employee.fingerprint_ids.filtered(
+                    lambda f, fid=str(finger.fid): f.finger_id == fid)
+                if existing:
+                    existing.finger_template = base64_data
+                else:
+                    self.env['fingerprint.templates'].create({
+                        'finger_template': base64_data,
+                        'finger_id': finger.fid,
+                        'employee_id': employee.id,
+                        'filename': f'{employee.name}-finger-{finger.fid}'
+                    })
+
+    def _sync_hr_attendance(self, employee, punch, atten_dt):
+        """Turn one device punch into an hr.attendance check-in/out. Runs in
+        a savepoint so an invalid attendance (overlap, constraint) is rolled
+        back on its own instead of being committed or breaking the import."""
+        hr_attendance = self.env['hr.attendance']
+        atten_time = fields.Datetime.to_string(atten_dt)
+        try:
+            with self.env.cr.savepoint():
+                open_att = hr_attendance.search([
+                    ('employee_id', '=', employee.id),
+                    ('check_out', '=', False)
+                ], order='check_in desc', limit=1)
+                if punch == 0:  # check-in
+                    if not open_att:
+                        hr_attendance.create({
+                            'employee_id': employee.id,
+                            'check_in': atten_time,
+                            'in_mode': 'technical',
+                        })
+                elif punch == 1:  # check-out
+                    if open_att and atten_dt >= open_att.check_in:
+                        open_att.write({
+                            'check_out': atten_time,
+                            'out_mode': 'technical',
+                        })
+                    elif not open_att:
+                        hr_attendance.create({
+                            'employee_id': employee.id,
+                            'check_in': atten_time,
+                            'check_out': atten_time,
+                            'in_mode': 'technical',
+                            'out_mode': 'technical',
+                        })
+        except Exception as err:
+            _logger.warning(
+                "Failed to sync hr.attendance for employee %s (%s): %s",
+                employee.name, atten_time, err)
 
     def action_restart_device(self):
         """For restarting the device"""
@@ -345,13 +349,17 @@ class BiometricDeviceDetails(models.Model):
                 "Please Check the Connection"))
 
     def schedule_attendance(self):
-        """Schedule action for attendance downloading"""
-        for record in self.search([]):
+        """Schedule action for attendance downloading (cron: runs with sudo
+        because the device password is restricted to attendance managers)."""
+        for record in self.sudo().search([]):
             is_live = record.is_live_capture
             try:
                 if is_live:
                     record.action_stop_live_capture()
-                record.action_download_attendance()
+                # One savepoint per device: a database error on one device
+                # must not abort the import of the others.
+                with self.env.cr.savepoint():
+                    record.action_download_attendance()
             except (UserError, ValidationError, Exception) as e:
                 _logger.warning(
                     "Biometric device '%s' (IP: %s) attendance download failed: %s",
@@ -380,13 +388,13 @@ class BiometricDeviceDetails(models.Model):
             zk_port = info.port_number
             password = info.device_password
             try:
-                self.is_live_capture = True
-                self.action_set_timezone()
+                info.is_live_capture = True
+                info.action_set_timezone()
                 instance = ZKBioAttendance(machine_ip, zk_port, password, info)
                 global live_capture_thread
                 live_capture_thread = instance
                 live_capture_thread.start()
-                self.live_capture_start_time = fields.Datetime.now()
+                info.live_capture_start_time = fields.Datetime.now()
                 return {
                     'type': 'ir.actions.client',
                     'tag': 'reload',
@@ -417,7 +425,7 @@ class BiometricDeviceDetails(models.Model):
             try:
                 # Connecting with the device with the ip and port provided
                 zk = ZK(machine_ip, port=zk_port, timeout=15,
-                        password=self.device_password,
+                        password=info.device_password,
                         force_udp=False, ommit_ping=False)
             except NameError:
                 raise UserError(
@@ -425,8 +433,7 @@ class BiometricDeviceDetails(models.Model):
                       "with 'pip3 install pyzk'."))
             conn = self.device_connect(zk)
             if conn:
-                user_tz = self.env.context.get(
-                    'tz') or self.env.user.tz or 'UTC'
+                user_tz = self.device_tz or 'UTC'
                 user_timezone_time = pytz.utc.localize(fields.Datetime.now())
                 user_timezone_time = user_timezone_time.astimezone(
                     pytz.timezone(user_tz))
@@ -452,7 +459,7 @@ class BiometricDeviceDetails(models.Model):
             try:
                 # Connecting with the device with the ip and port provided
                 zk = ZK(machine_ip, port=zk_port, timeout=15,
-                        password=self.device_password,
+                        password=info.device_password,
                         force_udp=False, ommit_ping=False)
             except NameError:
                 raise UserError(
@@ -464,7 +471,7 @@ class BiometricDeviceDetails(models.Model):
                 for user in users:
                     employee = self.env['hr.employee'].search(
                         [('device_id_num', '=', user.user_id),
-                         ('device_id', '=', self.id)])
+                         ('device_id', '=', info.id)])
                     if employee:
                         employee.write({
                             'name': user.name,
@@ -473,7 +480,7 @@ class BiometricDeviceDetails(models.Model):
                         self.env['hr.employee'].create({
                             'name': user.name,
                             'device_id_num': user.user_id,
-                            'device_id': self.id,
+                            'device_id': info.id,
                         })
             else:
                 raise UserError(_(
@@ -488,7 +495,7 @@ class BiometricDeviceDetails(models.Model):
             try:
                 # Connecting with the device with the ip and port provided
                 zk = ZK(machine_ip, port=zk_port, timeout=15,
-                        password=self.device_password,
+                        password=info.device_password,
                         force_udp=False, ommit_ping=False)
             except NameError:
                 raise UserError(
@@ -527,14 +534,14 @@ class BiometricDeviceDetails(models.Model):
                 conn.enable_device()
                 if conn.get_users()[-1].name in employee.name:
                     employee.write({
-                        'device_id': self.id,
+                        'device_id': info.id,
                         'device_id_num': conn.get_users()[-1].user_id
                     })
                     current_time = fields.Datetime.now().strftime(
                         '%Y-%m-%d %H:%M:%S')
                     message = (f'New User {employee.name} Created on '
                                f'{current_time} by {self.env.user.name}')
-                    self.message_post(body=message)
+                    info.message_post(body=message)
             else:
                 raise UserError(_(
                     "Please Check the Connection"))
@@ -547,7 +554,7 @@ class BiometricDeviceDetails(models.Model):
             try:
                 # Connecting with the device with the ip and port provided
                 zk = ZK(machine_ip, port=zk_port, timeout=15,
-                        password=self.device_password,
+                        password=info.device_password,
                         force_udp=False, ommit_ping=False)
             except NameError:
                 raise UserError(
@@ -569,7 +576,7 @@ class BiometricDeviceDetails(models.Model):
                     '%Y-%m-%d %H:%M:%S')
                 message = (f'Deleted User {employee_name} on '
                            f'{current_time} by {self.env.user.name}')
-                self.message_post(body=message)
+                info.message_post(body=message)
             else:
                 raise UserError(_(
                     "Please Check the Connection"))
@@ -582,7 +589,7 @@ class BiometricDeviceDetails(models.Model):
             try:
                 # Connecting with the device with the ip and port provided
                 zk = ZK(machine_ip, port=zk_port, timeout=15,
-                        password=self.device_password,
+                        password=info.device_password,
                         force_udp=False, ommit_ping=False)
             except NameError:
                 raise UserError(
@@ -757,12 +764,8 @@ class ZKBioAttendance(Thread):
                 record = self.record.with_env(new_env)
                 
                 # Convert timezone
-                atten_time = attendance.timestamp
-                local_tz = pytz.timezone(new_env.user.partner_id.tz or 'GMT')
-                local_dt = local_tz.localize(atten_time, is_dst=None)
-                utc_dt = local_dt.astimezone(pytz.utc)
-                utc_dt = utc_dt.strftime("%Y-%m-%d %H:%M:%S")
-                atten_time_str = fields.Datetime.to_string(datetime.datetime.strptime(utc_dt, "%Y-%m-%d %H:%M:%S"))
+                atten_dt = record._device_time_to_utc(attendance.timestamp)
+                atten_time_str = fields.Datetime.to_string(atten_dt)
                 
                 # Search for Employee mapped to this device and company
                 employee = employee_model.search([
@@ -812,7 +815,7 @@ class ZKBioAttendance(Thread):
                                     'in_mode': 'technical',
                                 })
                         elif attendance.punch == 1:  # Check-out
-                            if att_var and atten_time_str >= att_var.check_in:
+                            if att_var and atten_dt >= att_var.check_in:
                                 att_var.write({
                                     'check_out': atten_time_str,
                                     'out_mode': 'technical',

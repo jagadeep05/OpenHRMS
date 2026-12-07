@@ -15,9 +15,8 @@
 #    GNU LESSER GENERAL PUBLIC LICENSE (LGPL v3) for more details.
 #
 #############################################################################
-from datetime import date
-from odoo import fields, models
-from odoo.exceptions import UserError
+from odoo import _, fields, models
+from odoo.exceptions import AccessError, UserError
 
 
 class HrLoanAcc(models.Model):
@@ -41,15 +40,9 @@ class HrLoanAcc(models.Model):
                                  domain="[('type', 'in', ('bank', 'cash'))]",
                                  string="Loan Journal",
                                  help="Journal for the loan")
-    state = fields.Selection([
-        ('draft', 'Draft'),
-        ('waiting_approval_1', 'Submitted'),
-        ('waiting_approval_2', 'Waiting Approval'),
-        ('approve', 'Approved'),
-        ('refuse', 'Refused'),
-        ('cancel', 'Canceled'),
-    ], string="State", default='draft', tracking=True,
-        copy=False, help="State of the loan request")
+    state = fields.Selection(
+        selection_add=[('waiting_approval_2', 'Waiting Approval'), ('approve',)],
+        ondelete={'waiting_approval_2': 'set default'}, tracking=True)
         
     move_count = fields.Integer(string="Journal Entries", compute='_compute_move_count', compute_sudo=True)
 
@@ -81,157 +74,93 @@ class HrLoanAcc(models.Model):
             action = {'type': 'ir.actions.act_window_close'}
         return action
 
+    def _check_loan_accounts(self):
+        for loan in self:
+            if not loan.loan_receivable_account_id or not loan.journal_id:
+                raise UserError(_(
+                    "You must enter the Loan Receivable account and journal "
+                    "on %s.", loan.name))
+            if not loan.journal_id.default_account_id:
+                raise UserError(_(
+                    "You must configure a default account on the journal %s.",
+                    loan.journal_id.name))
+
+    def _post_disbursement_move(self, amount, label, ref):
+        """Post Dr Loan Receivable (employee) / Cr Bank for ``amount``."""
+        self.ensure_one()
+        today = fields.Date.context_today(self)
+        partner = self.employee_id.sudo().work_contact_id
+        common = {'journal_id': self.journal_id.id, 'date': today,
+                  'loan_id': self.id}
+        debit_vals = dict(common,
+                          name=label,
+                          partner_id=partner.id,
+                          account_id=self.loan_receivable_account_id.id,
+                          debit=amount > 0.0 and amount or 0.0,
+                          credit=amount < 0.0 and -amount or 0.0)
+        credit_vals = dict(common,
+                           name=label,
+                           account_id=self.journal_id.default_account_id.id,
+                           debit=amount < 0.0 and -amount or 0.0,
+                           credit=amount > 0.0 and amount or 0.0)
+        move = self.env['account.move'].create({
+            'narration': label,
+            'ref': ref,
+            'journal_id': self.journal_id.id,
+            'date': today,
+            'line_ids': [(0, 0, debit_vals), (0, 0, credit_vals)],
+        })
+        move.action_post()
+        return move
+
     def action_approve(self):
-        """This creates account move for request."""
-        loan_approve = self.env['ir.config_parameter'].sudo().get_bool('ohrms_loan_accounting.loan_approve')
-        contract_obj = self.env['hr.version'].search(
-            [('employee_id', '=', self.employee_id.id)])
-        if not contract_obj:
-            raise UserError('You must Define a contract for employee')
-        if not self.loan_lines:
-            raise UserError('You must compute installment before Approved')
-            
-        loan_approval_threshold = self.env['ir.config_parameter'].sudo().get_float('ohrms_loan_accounting.loan_approval_threshold', default=0.0)
-        
-        if loan_approve and self.loan_amount >= loan_approval_threshold:
-            self.write({'state': 'waiting_approval_2'})
-        else:
-            if (not self.loan_receivable_account_id or not self.journal_id):
-                raise UserError(
-                    "You must enter Loan Receivable account and journal to approve ")
-            if not self.journal_id.default_account_id:
-                raise UserError("You must configure a default account on the selected Journal.")
-            if not self.loan_lines:
-                raise UserError(
-                    'You must compute Loan Request before Approved')
-            timenow = date.today()
-            for loan in self:
-                amount = loan.loan_amount
-                loan_name = loan.employee_id.name
-                reference = loan.name
-                journal_id = loan.journal_id.id
-                debit_account_id = loan.loan_receivable_account_id.id
-                credit_account_id = loan.journal_id.default_account_id.id
-                debit_vals = {
-                    'name': loan_name,
-                    'account_id': debit_account_id,
-                    'journal_id': journal_id,
-                    'date': timenow,
-                    'debit': amount > 0.0 and amount or 0.0,
-                    'credit': amount < 0.0 and -amount or 0.0,
-                    'loan_id': loan.id,
-                }
-                credit_vals = {
-                    'name': loan_name,
-                    'account_id': credit_account_id,
-                    'journal_id': journal_id,
-                    'date': timenow,
-                    'debit': amount < 0.0 and -amount or 0.0,
-                    'credit': amount > 0.0 and amount or 0.0,
-                    'loan_id': loan.id,
-                }
-                vals = {
-                    'narration': loan_name,
-                    'ref': reference,
-                    'journal_id': journal_id,
-                    'date': timenow,
-                    'line_ids': [(0, 0, debit_vals), (0, 0, credit_vals)]
-                }
-                move = self.env['account.move'].create(vals)
-                move.action_post()
-            self.write({'state': 'approve'})
+        """Approve; post the disbursement unless a second approval is needed."""
+        self._check_loan_manager()
+        if any(loan.state != 'waiting_approval_1' for loan in self):
+            raise UserError(_("Only submitted loan requests can be approved."))
+        params = self.env['ir.config_parameter'].sudo()
+        loan_approve = params.get_bool('ohrms_loan_accounting.loan_approve')
+        threshold = params.get_float(
+            'ohrms_loan_accounting.loan_approval_threshold', default=0.0)
+        for loan in self:
+            if not self.env['hr.version'].sudo().search_count(
+                    [('employee_id', '=', loan.employee_id.id)], limit=1):
+                raise UserError(_('You must define a contract for %s.',
+                                  loan.employee_id.name))
+            if not loan.loan_lines:
+                raise UserError(_('You must compute installments before approving.'))
+            if loan_approve and loan.loan_amount >= threshold:
+                loan.write({'state': 'waiting_approval_2'})
+                continue
+            loan._check_loan_accounts()
+            loan._post_disbursement_move(
+                loan.loan_amount, loan.employee_id.name, loan.name)
+            loan.write({'state': 'approve'})
         return True
 
     def action_double_approve(self):
-        """This creates account move for request in case of double approval."""
-        if (not self.loan_receivable_account_id or not self.journal_id):
-            raise UserError(
-                "You must enter Loan Receivable account and journal to approve ")
-        if not self.journal_id.default_account_id:
-            raise UserError("You must configure a default account on the selected Journal.")
-        if not self.loan_lines:
-            raise UserError('You must compute Loan Request before Approved')
-        timenow = date.today()
+        """Second approval (accounting manager): post the disbursement."""
+        if not (self.env.su or self.env.user.has_group('account.group_account_manager')):
+            raise AccessError(_("Only accounting managers can give the second loan approval."))
+        if any(loan.state != 'waiting_approval_2' for loan in self):
+            raise UserError(_("Only loans waiting for the second approval can be approved here."))
+        self._check_loan_accounts()
         for loan in self:
-            amount = loan.loan_amount
-            loan_name = loan.employee_id.name
-            reference = loan.name
-            journal_id = loan.journal_id.id
-            debit_account_id = loan.loan_receivable_account_id.id
-            credit_account_id = loan.journal_id.default_account_id.id
-            debit_vals = {
-                'name': loan_name,
-                'account_id': debit_account_id,
-                'journal_id': journal_id,
-                'date': timenow,
-                'debit': amount > 0.0 and amount or 0.0,
-                'credit': amount < 0.0 and -amount or 0.0,
-                'loan_id': loan.id,
-            }
-            credit_vals = {
-                'name': loan_name,
-                'account_id': credit_account_id,
-                'journal_id': journal_id,
-                'date': timenow,
-                'debit': amount < 0.0 and -amount or 0.0,
-                'credit': amount > 0.0 and amount or 0.0,
-                'loan_id': loan.id,
-            }
-            vals = {
-                'narration': loan_name,
-                'ref': reference,
-                'journal_id': journal_id,
-                'date': timenow,
-                'line_ids': [(0, 0, debit_vals), (0, 0, credit_vals)]
-            }
-            move = self.env['account.move'].create(vals)
-            move.action_post()
-        self.write({'state': 'approve'})
+            if not loan.loan_lines:
+                raise UserError(_('You must compute installments before approving.'))
+            loan._post_disbursement_move(
+                loan.loan_amount, loan.employee_id.name, loan.name)
+        # Accounting managers are not necessarily HR managers.
+        self.sudo().write({'state': 'approve'})
         return True
 
     def action_topup_accounting(self, topup_amount):
-        """This creates the account move for a loan top-up, disbursing the extra funds."""
-        if (not self.loan_receivable_account_id or not self.journal_id):
-            raise UserError(
-                "You must enter Loan Receivable account and journal to process a top-up.")
-        if not self.journal_id.default_account_id:
-            raise UserError("You must configure a default account on the selected Journal.")
-        
-        timenow = date.today()
+        """Post the disbursement of a loan top-up."""
+        self._check_loan_accounts()
         for loan in self:
-            loan_name = loan.employee_id.name
-            reference = f"Top-Up: {loan.name}"
-            journal_id = loan.journal_id.id
-            debit_account_id = loan.loan_receivable_account_id.id
-            credit_account_id = loan.journal_id.default_account_id.id
-            
-            debit_vals = {
-                'name': f"Top-Up: {loan_name}",
-                'account_id': debit_account_id,
-                'journal_id': journal_id,
-                'date': timenow,
-                'debit': topup_amount > 0.0 and topup_amount or 0.0,
-                'credit': topup_amount < 0.0 and -topup_amount or 0.0,
-                'loan_id': loan.id,
-            }
-            credit_vals = {
-                'name': f"Top-Up: {loan_name}",
-                'account_id': credit_account_id,
-                'journal_id': journal_id,
-                'date': timenow,
-                'debit': topup_amount < 0.0 and -topup_amount or 0.0,
-                'credit': topup_amount > 0.0 and topup_amount or 0.0,
-                'loan_id': loan.id,
-            }
-            vals = {
-                'narration': f"Loan Top-Up for {loan_name}",
-                'ref': reference,
-                'journal_id': journal_id,
-                'date': timenow,
-                'line_ids': [(0, 0, debit_vals), (0, 0, credit_vals)]
-            }
-            move = self.env['account.move'].create(vals)
-            move.action_post()
+            loan._post_disbursement_move(
+                topup_amount, _("Top-Up: %s", loan.employee_id.name),
+                _("Top-Up: %s", loan.name))
         return True
 
 
@@ -245,7 +174,7 @@ class HrLoanLineAcc(models.Model):
         if self.env.context.get('is_payslip'):
             return True
             
-        timenow = date.today()
+        timenow = fields.Date.context_today(self)
         for line in self:
             if line.loan_id.state != 'approve':
                 raise UserError("Loan Request must be approved")
@@ -259,6 +188,7 @@ class HrLoanLineAcc(models.Model):
             journal_id = line.loan_id.journal_id.id
             debit_account_id = line.loan_id.journal_id.default_account_id.id
             credit_receivable_account_id = line.loan_id.loan_receivable_account_id.id
+            partner_id = line.loan_id.employee_id.sudo().work_contact_id.id
             credit_interest_account_id = line.loan_id.interest_income_account_id.id
             line_ids = []
             
@@ -278,6 +208,7 @@ class HrLoanLineAcc(models.Model):
                 line_ids.append((0, 0, {
                     'name': loan_name,
                     'account_id': credit_receivable_account_id,
+                    'partner_id': partner_id,
                     'journal_id': journal_id,
                     'date': timenow,
                     'debit': principal < 0.0 and -principal or 0.0,

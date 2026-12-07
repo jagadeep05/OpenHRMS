@@ -92,6 +92,12 @@ class HrGratuity(models.Model):
     hr_gratuity_journal_id = fields.Many2one(
         'account.journal',string='Gratuity Journal',
         help="Journal of the Gratuity")
+    date_of_leaving = fields.Date(
+        string='Last Working Day',
+        help="Service is counted up to this date (defaults to the employee's "
+             "departure date, or today).")
+    move_id = fields.Many2one('account.move', string='Journal Entry',
+                              readonly=True, copy=False)
     company_id = fields.Many2one(
         'res.company', 'Company', required=True,
         default=lambda self: self.env.company,
@@ -108,12 +114,15 @@ class HrGratuity(models.Model):
                 vals['name'] = self.env['ir.sequence'].next_by_code('hr.gratuity')
         return super().create(vals_list)
 
-    @api.onchange('employee_id')
+    @api.onchange('employee_id', 'date_of_leaving')
     def _onchange_employee_id(self):
         """ calculating the gratuity pay based on the contract and gratuity
         configurations """
         if self.employee_id.id:
-            current_date = date.today()
+            if not self.date_of_leaving:
+                self.date_of_leaving = (self.employee_id.sudo().departure_date
+                                        or fields.Date.context_today(self))
+            current_date = self.date_of_leaving
             probation_ids = self.env['hr.training'].search(
                 [('employee_id', '=', self.employee_id.id)])
             contract_ids = self.env['hr.version'].search(
@@ -154,8 +163,10 @@ class HrGratuity(models.Model):
             contract_end_date = hr_contract_id.contract_date_end or hr_contract_id.date_end
             if contract_end_date:
                 self.employee_contract_type = 'limited'
+                # Count service up to the last working day, never up to a
+                # contract end date that lies after it.
                 employee_working_days = (
-                        contract_end_date - joining_date).days
+                        min(contract_end_date, current_date) - joining_date).days
                 self.total_working_years = employee_working_days / 365
                 self.employee_probation_years = employee_probation_days / 365
                 employee_gratuity_years = (employee_working_days -
@@ -169,7 +180,6 @@ class HrGratuity(models.Model):
                 employee_gratuity_years = (employee_working_days -
                                            employee_probation_days) / 365
                 self.employee_gratuity_years = round(employee_gratuity_years, 2)
-            gratuity_duration_id = False
             hr_accounting_configuration_id = self.env[
                 'hr.gratuity.accounting.configuration'].search(
                 [('active', '=', True),
@@ -199,28 +209,9 @@ class HrGratuity(models.Model):
             # configuration
             self.employee_gratuity_configuration_id = (
                 hr_accounting_configuration_id.id)
-            conf_ids = hr_accounting_configuration_id.gratuity_configuration_table_ids.mapped(
-                'id')
-            hr_duration_config_ids = self.env['gratuity.configuration'].browse(
-                conf_ids)
-            for duration in hr_duration_config_ids:
-                has_from = duration.from_year is not False and duration.from_year is not None
-                has_to = bool(duration.to_year)
-                if has_from and has_to:
-                    if duration.from_year <= self.total_working_years <= duration.to_year:
-                        gratuity_duration_id = duration
-                        break
-                elif has_from and not has_to:
-                    if duration.from_year <= self.total_working_years:
-                        gratuity_duration_id = duration
-                        break
-                elif has_to and not has_from:
-                    if self.total_working_years <= duration.to_year:
-                        gratuity_duration_id = duration
-                        break
-            if gratuity_duration_id:
-                self.employee_gratuity_duration_id = gratuity_duration_id.id
-            else:
+            tiers = hr_accounting_configuration_id.gratuity_configuration_table_ids.sorted(
+                lambda t: t.from_year or 0.0)
+            if not tiers:
                 raise UserError(_('No suitable gratuity durations found !'))
             self.hr_gratuity_journal_id = (hr_accounting_configuration_id.
                                            gratuity_journal_id.id)
@@ -228,51 +219,41 @@ class HrGratuity(models.Model):
                 hr_accounting_configuration_id.gratuity_credit_account_id.id)
             self.hr_gratuity_debit_account_id = (
                 hr_accounting_configuration_id.gratuity_debit_account_id.id)
-            if (self.employee_gratuity_duration_id and self.wage_type ==
-                    'hourly'):
-                if (self.employee_gratuity_duration_id.employee_working_days
-                        != 0):
-                    if (self.employee_id.resource_calendar_id and self.
-                            employee_id.resource_calendar_id.hours_per_day):
-                        daily_wage = (self.employee_basic_salary * self.
-                                      employee_id.resource_calendar_id.
-                                      hours_per_day)
-                    else:
-                        daily_wage = self.employee_basic_salary * 8
-                    working_days_salary = (daily_wage * self.
-                                           employee_gratuity_duration_id.
-                                           employee_working_days)
-                    gratuity_pay_per_year = (working_days_salary * self.
-                                             employee_gratuity_duration_id.
-                                             percentage)
-                    employee_gratuity_amount = (gratuity_pay_per_year * self.
-                                                employee_gratuity_years)
-                    self.employee_gratuity_amount = round(
-                        employee_gratuity_amount, 2)
-                else:
-                    raise UserError(
-                        _("Employee working days is not configured in "
-                          "the gratuity configuration..!"))
-            elif (self.employee_gratuity_duration_id and self.wage_type
-                  == 'monthly'):
-                if (self.employee_gratuity_duration_id.employee_daily_wage_days
-                        != 0):
-                    daily_wage = (self.employee_basic_salary / self.
-                                  employee_gratuity_duration_id.
-                                  employee_daily_wage_days)
-                    working_days_salary = (daily_wage * self.
-                                           employee_gratuity_duration_id.
-                                           employee_working_days)
-                    gratuity_pay_per_year = (working_days_salary * self.
-                                             employee_gratuity_duration_id.
-                                             percentage)
-                    employee_gratuity_amount = (gratuity_pay_per_year * self.
-                                                employee_gratuity_years)
-                    self.employee_gratuity_amount = round(
-                        employee_gratuity_amount, 2)
-                else:
-                    raise UserError(_("Employee wage days is not configured in "
-                                      "the gratuity configuration..!"))
+            # Cumulative slabs: each tier only applies to the years that fall
+            # inside it (e.g. 21 days/year for years 0-5, then 30 days/year).
+            years = self.employee_gratuity_years
+            total_amount = 0.0
+            last_tier = False
+            for tier in tiers:
+                lower = tier.from_year or 0.0
+                upper = tier.to_year if tier.to_year else float('inf')
+                years_in_tier = max(0.0, min(years, upper) - lower)
+                if years_in_tier <= 0:
+                    continue
+                total_amount += self._get_gratuity_pay_per_year(tier) * years_in_tier
+                last_tier = tier
+            if not last_tier:
+                raise UserError(_('No suitable gratuity durations found !'))
+            self.employee_gratuity_duration_id = last_tier.id
+            self.employee_gratuity_amount = self.currency_id.round(total_amount) \
+                if self.currency_id else round(total_amount, 2)
+
+    def _get_gratuity_pay_per_year(self, tier):
+        """Gratuity earned for one year of service in ``tier``."""
+        self.ensure_one()
+        if self.wage_type == 'hourly':
+            if not tier.employee_working_days:
+                raise UserError(_("Employee working days is not configured in "
+                                  "the gratuity configuration..!"))
+            calendar = self.employee_id.resource_calendar_id
+            hours_per_day = calendar.hours_per_day if calendar and calendar.hours_per_day else 8
+            daily_wage = self.employee_basic_salary * hours_per_day
+        else:
+            if not tier.employee_daily_wage_days:
+                raise UserError(_("Employee wage days is not configured in "
+                                  "the gratuity configuration..!"))
+            daily_wage = self.employee_basic_salary / tier.employee_daily_wage_days
+        return daily_wage * tier.employee_working_days * tier.percentage
 
     def action_submit_request(self):
         """Changing state to submit"""
@@ -290,41 +271,41 @@ class HrGratuity(models.Model):
         """function for creating the account move with gratuity amount and
         account credentials"""
         for hr_gratuity_id in self:
+            if hr_gratuity_id.state != 'submit' or hr_gratuity_id.move_id:
+                raise UserError(_("Only submitted gratuity requests can be approved."))
+            if not (hr_gratuity_id.hr_gratuity_journal_id
+                    and hr_gratuity_id.hr_gratuity_debit_account_id
+                    and hr_gratuity_id.hr_gratuity_credit_account_id):
+                raise UserError(_("Please set the gratuity journal and the debit "
+                                  "and credit accounts before approving."))
+            amount = hr_gratuity_id.employee_gratuity_amount
+            # Book against the employee, not the company's work address.
+            partner = hr_gratuity_id.employee_id.sudo().work_contact_id
+            today = fields.Date.context_today(self)
             debit_vals = {
                 'name': hr_gratuity_id.employee_id.name,
                 'account_id': hr_gratuity_id.hr_gratuity_debit_account_id.id,
-                'partner_id': hr_gratuity_id.employee_id.address_id.id or
-                              False,
-                'journal_id': hr_gratuity_id.hr_gratuity_journal_id.id,
-                'date': date.today(),
-                'debit': hr_gratuity_id.employee_gratuity_amount > 0.0 and
-                         hr_gratuity_id.employee_gratuity_amount or 0.0,
-                'credit': hr_gratuity_id.employee_gratuity_amount < 0.0 and
-                          -hr_gratuity_id.employee_gratuity_amount or 0.0,
+                'partner_id': partner.id,
+                'debit': amount > 0.0 and amount or 0.0,
+                'credit': amount < 0.0 and -amount or 0.0,
             }
             credit_vals = {
                 'name': hr_gratuity_id.employee_id.name,
                 'account_id': hr_gratuity_id.hr_gratuity_credit_account_id.id,
-                'partner_id': hr_gratuity_id.employee_id.address_id.id or
-                              False,
-                'journal_id': hr_gratuity_id.hr_gratuity_journal_id.id,
-                'date': date.today(),
-                'debit': hr_gratuity_id.employee_gratuity_amount < 0.0 and
-                         -hr_gratuity_id.employee_gratuity_amount or 0.0,
-                'credit': hr_gratuity_id.employee_gratuity_amount > 0.0 and
-                          hr_gratuity_id.employee_gratuity_amount or 0.0,
+                'partner_id': partner.id,
+                'debit': amount < 0.0 and -amount or 0.0,
+                'credit': amount > 0.0 and amount or 0.0,
             }
             vals = {
                 'move_type': 'entry',
                 'narration': hr_gratuity_id.employee_id.name,
                 'ref': hr_gratuity_id.name + " - " + 'Gratuity for' + ' ' +
                         hr_gratuity_id.employee_id.name,
-                'partner_id': hr_gratuity_id.employee_id.address_id.id or
-                              False,
+                'partner_id': partner.id,
                 'journal_id': hr_gratuity_id.hr_gratuity_journal_id.id,
-                'date': date.today(),
+                'date': today,
                 'line_ids': [(0, 0, debit_vals), (0, 0, credit_vals)],
             }
             move = hr_gratuity_id.env['account.move'].create(vals)
             move.action_post()
-        self.write({'state': 'approve'})
+            hr_gratuity_id.write({'state': 'approve', 'move_id': move.id})

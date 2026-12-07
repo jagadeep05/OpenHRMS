@@ -27,6 +27,11 @@ class HrPayslipInput(models.Model):
                                    string="Loan Installment",
                                    help="Loan installment associated "
                                         "with this payslip input.")
+    loan_line_ids = fields.Many2many(
+        'hr.loan.line', string="Loan Installments",
+        help="All installments deducted through this input. The payroll "
+             "engine keeps a single input per code, so due installments are "
+             "summed into one LO input.")
     date_to = fields.Date(string="Date To", help="End date for the "
                                                  "payslip input.")
     date_from = fields.Date(string='Date from', help="Start date for the "

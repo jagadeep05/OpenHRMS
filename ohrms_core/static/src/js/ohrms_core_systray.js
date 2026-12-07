@@ -1,9 +1,9 @@
-/** @odoo-module **/
 
 import { Component, useProps } from "@odoo/owl";
 import { registry } from "@web/core/registry";
 import { useHotkey } from "@web/core/hotkeys/hotkey_hook";
 import { useService } from "@web/core/utils/hooks";
+import { user } from "@web/core/user";
 
 export class OhrmsCoreSystray extends Component {
     static template = "ohrms_core.OhrmsCoreSystray";
@@ -30,6 +30,10 @@ export class OhrmsCoreSystray extends Component {
 
 registry.category("systray").add(
     "ohrms_core.OhrmsCoreSystray",
-    { Component: OhrmsCoreSystray },
+    {
+        Component: OhrmsCoreSystray,
+        // The support form sends data to an external service: admins only.
+        isDisplayed: () => user.isSystem,
+    },
     { sequence: 100 }
 );

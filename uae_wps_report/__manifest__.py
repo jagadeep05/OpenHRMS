@@ -17,7 +17,7 @@
 #############################################################################
 {
     'name': 'WPS Report Generation for UAE',
-    'version': '20.0.1.0.0',
+    'version': '20.0.1.0.1',
     'category': 'Human Resources',
     'summary': 'Open HRMS Wps Payroll System For UAE',
     'description': 'The Wages Protection System(WPS) is an electronic system '
@@ -36,10 +36,10 @@
     ],
     'data': [
         'security/ir.access.csv',
+        'wizard/wps_report_views.xml',
         'views/wps_agent_views.xml',
         'views/hr_employee_views.xml',
         'views/res_company_views.xml',
-        'wizard/wps_report_views.xml',
     ],
     'assets': {
         'web.assets_backend': [

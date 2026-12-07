@@ -211,6 +211,12 @@ class OhrmsCoreSupport(models.TransientModel):
                 "The support service returned an unexpected response. "
                 "Please try again later."
             )) from None
+        except requests.RequestException:
+            _logger.exception("Support submission failed")
+            raise ValidationError(_(
+                "The ticket could not be submitted. "
+                "Please try again later."
+            )) from None
 
         if response_status.get('result', {}).get('message') == 'success':
             result = response_status.get('result', {})
@@ -247,10 +253,10 @@ class OhrmsCoreSupport(models.TransientModel):
             email=self.email,
             description=self.description,
         )
-        phone_number = '+91 90742 70811'
+        # wa.me expects the number in international format, digits only.
+        phone_number = '919074270811'
         return {
             'type': 'ir.actions.act_url',
             'url': f"https://wa.me/{phone_number}?text={quote(message)}",
             'target': 'new',
-            'res_id': self.id,
         }

@@ -17,7 +17,7 @@
 #############################################################################
 {
     'name': 'Open HRMS Core',
-    'version': '20.0.1.0.0',
+    'version': '20.0.1.0.1',
     'category': 'Generic Modules/Human Resources',
     'summary': """Open HRMS Odoo20, HRMS odoo20, Odoo HR, HR Dashboard, 
      Odoo20 Payroll, HR Management, Odoo Branch, Odoo Loan, Salary Advance, 
@@ -80,8 +80,7 @@
             'ohrms_core/static/templates/side_bar.xml',
         ],
     },
-    "external_dependencies": {"python": ["pandas"]},
-    'images': ['static/description/banner.jpg'],
+    'images': ['static/description/banner.gif'],
     'license': 'LGPL-3',
     'installable': True,
     'auto_install': False,

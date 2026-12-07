@@ -17,7 +17,7 @@
 #############################################################################
 {
     'name': "Open HRMS Attendance Regularization",
-    'version': '20.0.1.0.0',
+    'version': '20.0.1.0.1',
     'category': 'Human Resources/Attendances',
     'summary': 'Manage employee attendance regularization requests for onsite work.',
     'description': """This module enables employees to submit attendance regularization requests for

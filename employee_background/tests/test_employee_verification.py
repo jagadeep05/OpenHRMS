@@ -19,7 +19,7 @@
 from datetime import timedelta
 
 from odoo import Command, fields
-from odoo.exceptions import UserError, ValidationError
+from odoo.exceptions import AccessError, UserError, ValidationError
 from odoo.tests import TransactionCase, tagged
 
 
@@ -101,6 +101,9 @@ class TestEmployeeVerification(TransactionCase):
         cls.employee_no_address = cls.env['hr.employee'].create({
             'name': 'Candidate No Address',
             'work_email': 'candidate_none@example.com',
+            # hr.employee defaults address_id to the company partner;
+            # clear it explicitly so the record truly has no address.
+            'address_id': False,
         })
 
         # Sample Resume Attachment
@@ -214,7 +217,10 @@ class TestEmployeeVerification(TransactionCase):
         rec.resume_ids = [Command.link(self.resume_attachment.id)]
         rec.action_assign_statusbar()
         self.assertEqual(rec.state, 'assign')
-        self.assertTrue(self.resume_attachment.public, "Attached resume should be made public for portal agency")
+        self.assertFalse(self.resume_attachment.public,
+                         "Resumes must not become world-readable")
+        self.assertTrue(self.resume_attachment.access_token,
+                        "The agency gets a tokenised download link")
 
     def test_06_res_partner_verification_agent(self):
         """Test verification_agent boolean field on res.partner."""
@@ -262,5 +268,10 @@ class TestEmployeeVerification(TransactionCase):
         self.assertEqual(len(partner_officer), 1)
         self.assertTrue(partner_officer.verification_agent)
 
-        self.agency_partner.with_user(self.user_hr_manager).write({'verification_agent': True})
-        self.assertTrue(self.agency_partner.verification_agent)
+        # The module no longer grants HR write access on every contact:
+        # flagging an agency needs core "Contact Creation" rights.
+        with self.assertRaises(AccessError):
+            self.agency_partner.with_user(self.user_hr_manager).write({'verification_agent': False})
+        self.user_hr_manager.group_ids = [Command.link(self.env.ref('base.group_partner_manager').id)]
+        self.agency_partner.with_user(self.user_hr_manager).write({'verification_agent': False})
+        self.assertFalse(self.agency_partner.verification_agent)

@@ -17,7 +17,7 @@
 #############################################################################
 {
     'name': 'Open HRMS Biometric Device Integration',
-    'version': '20.0.1.0.0',
+    'version': '20.0.1.0.1',
     'category': 'Human Resources',
     'summary': 'Integrating Biometric Device With HR Attendance (Face + Thumb)',
     'description': 'This module integrates Odoo with the biometric device(Model: ZKteco uFace 202)',
@@ -25,6 +25,7 @@
     'maintainer': 'Cybrosys Techno Solutions',
     'company': 'Cybrosys Techno Solutions',
     'website': 'https://www.cybrosys.com',
+    'external_dependencies': {'python': ['pyzk']},
     'depends': ['base_setup', 'hr_attendance', 'web'],
     'data': [
         'security/ir.access.csv',
@@ -45,7 +46,7 @@
         ]
     },
     'images': ['static/description/banner.jpg'],
-    'license': 'AGPL-3',
+    'license': 'LGPL-3',
     'installable': True,
     'auto_install': False,
     'application': False,

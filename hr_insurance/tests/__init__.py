@@ -16,3 +16,4 @@
 #############################################################################
 """Initialize test suites for hr_insurance."""
 from . import test_hr_insurance
+from . import test_insurance_deduction_lifecycle

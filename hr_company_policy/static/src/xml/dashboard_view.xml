@@ -9,7 +9,7 @@
             <div class="company-container">
                 <button type="button" t-on-click="this.getCompanyPolicy" class="btn btn-sm btn-outline-primary oe_company_policy"
                         id="company_policy">
-                    <i class="oi oi-sm me-1" data-icon="policy"/> Company Policy
+                    <i class="oi oi-sm me-1" data-icon="gavel"/> Company Policy
                 </button>
             </div>
         </xpath>

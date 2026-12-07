@@ -24,6 +24,7 @@ class ResPartner(models.Model):
 
     is_judge = fields.Boolean(string='Judge', help='True for judges')
     legal_count = fields.Integer(compute='_compute_legal_count',
+                                 groups='oh_hr_lawsuit_management.lawsuit_group_manager',
                                  string='Legal Actions', help='Number of legal'
                                                               'actions')
 
@@ -47,7 +48,7 @@ class ResPartner(models.Model):
         for partner in self:
             return {
                 'domain': str(
-                    [('id', 'in', self.env['hr.lawsuit'].sudo().search(
+                    [('id', 'in', self.env['hr.lawsuit'].search(
                         ['|', ('partner_id', '=', partner.id),
                          ('employee_id.work_contact_id', '=', partner.id)]).ids)]),
                 'view_mode': 'list,form',

@@ -9,7 +9,7 @@
         <field name="inherit_id"
                ref="hr_leave_request_aliasing.res_config_settings_view_form"/>
         <field name="arch" type="xml">
-            <xpath expr="//block[@id='hr_leaves']" position="inside">
+            <xpath expr="//block[@id='hr_leave_email_alias']" position="inside">
                 <setting id="default_expense_account"
                          string="Flight Ticket"
                          help="Choose the expense account to post the flight tickets accounting entries">
@@ -20,7 +20,7 @@
                 </setting>
                 <setting id="hr_leave_salary"
                          help="Leave salary calculation">
-                    <field name="default_leave_salary"
+                    <field name="leave_salary_type"
                            widget="radio"/>
                 </setting>
                 <setting id="hr_leave_reminder_setting"

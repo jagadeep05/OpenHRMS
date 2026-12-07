@@ -80,105 +80,62 @@ class HrEmployee(models.Model):
                     'birth_date': self.spouse_birthdate or False,
                 })]
 
+    id_expiry_reminded_date = fields.Date(
+        groups="hr.group_hr_user", copy=False,
+        help="ID expiry date for which the automatic reminder was sent.")
+    passport_expiry_reminded_date = fields.Date(
+        groups="hr.group_hr_user", copy=False,
+        help="Passport expiry date for which the automatic reminder was sent.")
+
+    def _send_expiry_reminder(self, template_xmlid):
+        """Queue the expiry reminder mail for each employee that has an
+        email address. Returns the employees a mail was queued for."""
+        template = self.env.ref(template_xmlid, raise_if_not_found=False)
+        sent = self.browse()
+        if not template:
+            return sent
+        for employee in self:
+            if employee.work_email or employee.private_email:
+                template.sudo().send_mail(employee.id)
+                sent |= employee
+        return sent
+
     def expiry_mail_reminder(self):
-        """Sending ID and Passport expiry notification."""
-        current_date = fields.Date.context_today(self)
-        employee_ids = self.search(['|', ('id_expiry_date', '!=', False),
-                                    ('passport_expiration_date', '!=', False)])
-        for employee in employee_ids:
-            if employee.id_expiry_date:
-                id_days = self.env['ir.config_parameter'].sudo().get_int('hr_employee_updation.id_expiry_days', 14)
-                exp_date = fields.Date.from_string(
-                    employee.id_expiry_date) - timedelta(days=id_days)
-                if current_date == exp_date:
-                    email_to = employee.work_email or employee.private_email
-                    if email_to:
-                        mail_content = ("Hello " + employee.name + ",<br>Your ID "
-                                        + (employee.identification_id or '') +
-                                        " is going to expire on " +
-                                        str(employee.id_expiry_date)
-                                        + ". Please renew it before expiry date.")
-                        main_content = {
-                            'subject': self.env._(
-                                "ID-%(id)s Expiring On %(date)s",
-                                id=employee.identification_id or '',
-                                date=employee.id_expiry_date,
-                            ),
-                            'author_id': self.env.user.partner_id.id,
-                            'body_html': mail_content,
-                            'email_to': email_to,
-                        }
-                        self.env['mail.mail'].sudo().create(main_content).send()
-            if employee.passport_expiration_date:
-                passport_days = self.env['ir.config_parameter'].sudo().get_int('hr_employee_updation.passport_expiry_days', 180)
-                exp_date = fields.Date.from_string(
-                    employee.passport_expiration_date) - timedelta(days=passport_days)
-                if current_date == exp_date:
-                    email_to = employee.work_email or employee.private_email
-                    if email_to:
-                        mail_content = ("Hello " + employee.name +
-                                        ",<br>Your Passport " + (employee.passport_id or '')
-                                        + " is going to expire on " +
-                                        str(employee.passport_expiration_date) +
-                                        ". Please renew it before expiry date.")
-                        main_content = {
-                            'subject': self.env._(
-                                "Passport-%(id)s Expiring On %(date)s",
-                                id=employee.passport_id or '',
-                                date=employee.passport_expiration_date,
-                            ),
-                            'author_id': self.env.user.partner_id.id,
-                            'body_html': mail_content,
-                            'email_to': email_to,
-                        }
-                        self.env['mail.mail'].sudo().create(main_content).send()
+        """Cron: send ID and passport expiry reminders.
+
+        A reminder is due once the expiry date is within the configured lead
+        time (and not past). It is sent once per expiry date, so a delayed
+        cron still sends it and a renewed document gets a new reminder."""
+        today = fields.Date.context_today(self)
+        params = self.env['ir.config_parameter'].sudo()
+        id_days = params.get_int('hr_employee_updation.id_expiry_days', 14)
+        passport_days = params.get_int(
+            'hr_employee_updation.passport_expiry_days', 180)
+        employees = self.sudo().search([
+            '|', ('id_expiry_date', '!=', False),
+            ('passport_expiration_date', '!=', False)])
+        for employee in employees:
+            expiry = employee.id_expiry_date
+            if (expiry and expiry - timedelta(days=id_days) <= today <= expiry
+                    and employee.id_expiry_reminded_date != expiry):
+                if employee._send_expiry_reminder(
+                        'hr_employee_updation.mail_template_id_expiry_reminder'):
+                    employee.id_expiry_reminded_date = expiry
+            expiry = employee.passport_expiration_date
+            if (expiry and expiry - timedelta(days=passport_days) <= today <= expiry
+                    and employee.passport_expiry_reminded_date != expiry):
+                if employee._send_expiry_reminder(
+                        'hr_employee_updation.mail_template_passport_expiry_reminder'):
+                    employee.passport_expiry_reminded_date = expiry
 
     def action_send_manual_reminder_id(self):
         """Manually send ID expiry notification to the employee."""
-        for employee in self:
-            if not employee.id_expiry_date:
-                continue
-            email_to = employee.work_email or employee.private_email
-            if email_to:
-                mail_content = ("Hello " + employee.name + ",<br>This is a reminder that your ID "
-                                + (employee.identification_id or '') +
-                                " is going to expire on " +
-                                str(employee.id_expiry_date)
-                                + ". Please renew it before expiry date.")
-                main_content = {
-                    'subject': self.env._(
-                        "Reminder: ID-%(id)s Expiring On %(date)s",
-                        id=employee.identification_id or '',
-                        date=employee.id_expiry_date,
-                    ),
-                    'author_id': self.env.user.partner_id.id,
-                    'body_html': mail_content,
-                    'email_to': email_to,
-                }
-                self.env['mail.mail'].sudo().create(main_content).send()
+        self.filtered('id_expiry_date')._send_expiry_reminder(
+            'hr_employee_updation.mail_template_id_expiry_reminder')
         return True
 
     def action_send_manual_reminder_pass(self):
         """Manually send Passport expiry notification to the employee."""
-        for employee in self:
-            if not employee.passport_expiration_date:
-                continue
-            email_to = employee.work_email or employee.private_email
-            if email_to:
-                mail_content = ("Hello " + employee.name +
-                                ",<br>This is a reminder that your Passport " + (employee.passport_id or '')
-                                + " is going to expire on " +
-                                str(employee.passport_expiration_date) +
-                                ". Please renew it before expiry date.")
-                main_content = {
-                    'subject': self.env._(
-                        "Reminder: Passport-%(id)s Expiring On %(date)s",
-                        id=employee.passport_id or '',
-                        date=employee.passport_expiration_date,
-                    ),
-                    'author_id': self.env.user.partner_id.id,
-                    'body_html': mail_content,
-                    'email_to': email_to,
-                }
-                self.env['mail.mail'].sudo().create(main_content).send()
+        self.filtered('passport_expiration_date')._send_expiry_reminder(
+            'hr_employee_updation.mail_template_passport_expiry_reminder')
         return True

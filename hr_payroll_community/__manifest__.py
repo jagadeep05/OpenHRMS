@@ -17,7 +17,7 @@
 #############################################################################
 {
     "name": "HR Payroll Community",
-    "version": "20.0.1.0.0",
+    "version": "20.0.1.0.1",
     "category": "Human Resources",
     "summary": "Manage employee payroll records, salary structures, rules, and payslips",
     "description": """The system automates payroll management by streamlining

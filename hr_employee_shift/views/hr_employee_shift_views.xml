@@ -103,7 +103,7 @@
     <!-- Menu Items -->
     <menuitem name="Shifts" id="menu_shift"
               groups="hr.group_hr_manager"
-              web_icon="hr_employee_shift,static/description/icon.png"/>
+              web_icon="hr_employee_shift,static/src/img/app_icon.png"/>
     <menuitem name="Shifts" id="menu_conf_shift" parent="hr_employee_shift.menu_shift"
               action="action_hr_shift_working_time" sequence="10"/>
 </odoo>

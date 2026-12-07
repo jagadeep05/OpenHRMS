@@ -9,6 +9,6 @@
     <menuitem id="hrms_dashboard_menu_root"
               name="Dashboard"
               action="hr_action_dashboard"
-              web_icon="hrms_dashboard,static/description/icon.png"
+              web_icon="hrms_dashboard,static/src/img/app_icon.png"
               sequence="-7" groups="base.group_user"/>
 </odoo>

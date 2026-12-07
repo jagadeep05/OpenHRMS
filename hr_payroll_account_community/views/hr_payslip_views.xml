@@ -61,9 +61,6 @@
                     </div>
                 </button>
             </div>
-            <xpath expr="//button[@name='action_post']" position="attributes">
-                <attribute name="invisible">state != 'in_process'</attribute>
-            </xpath>
         </field>
     </record>
 </odoo>

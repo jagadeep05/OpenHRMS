@@ -76,17 +76,18 @@ class DisciplinaryAction(models.Model):
                                  help="Give the details for this action")
     attachment_ids = fields.Many2many('ir.attachment', string="Attachments",
                                       help="Employee can submit documents supporting their explanation")
-    note = fields.Text(string="Internal Note",
+    note = fields.Text(string="Internal Note", groups="hr.group_hr_user",
                        help='Internal notes regarding the disciplinary action')
     joined_date = fields.Date(string="Joined Date",
                               help="Employee joining date")
 
     @api.depends_context('uid')
     def _compute_get_user(self):
-        """Method for checking if the current user is an HR Manager"""
-        is_manager = self.env.user.has_group('hr.group_hr_manager')
+        """True when the current user may edit the record (HR officers and
+        managers); employees can only add their explanation."""
+        is_hr = self.env.user.has_group('hr.group_hr_user')
         for rec in self:
-            rec.read_only = is_manager
+            rec.read_only = is_hr
 
     @api.onchange('employee_id')
     def _onchange_employee_id(self):
@@ -104,20 +105,39 @@ class DisciplinaryAction(models.Model):
         if self.state == 'action':
             raise ValidationError(_('You cannot edit a Validated Action!'))
 
+    def _check_discipline_manager(self):
+        """Server-side guard: view ``groups`` only hide buttons."""
+        if not (self.env.su or self.env.user.has_group('hr.group_hr_manager')):
+            raise AccessError(_("Only HR managers can change the status of a disciplinary action."))
+
+    def write(self, vals):
+        if not (self.env.su or self.env.user.has_group('hr.group_hr_user')):
+            # Employees may only add their explanation while it is requested.
+            allowed = {'explanation', 'attachment_ids'}
+            if set(vals) - allowed or any(rec.state != 'explain' for rec in self):
+                raise AccessError(_("You can only add your explanation to a disciplinary action waiting for it."))
+        if 'state' in vals and not (self.env.su or self.env.user.has_group('hr.group_hr_manager')):
+            raise AccessError(_("Only HR managers can change the status of a disciplinary action."))
+        return super().write(vals)
+
     def assign_function(self):
         """Move state to Waiting Explanation"""
+        self._check_discipline_manager()
         return self.write({'state': 'explain'})
 
     def cancel_function(self):
         """Cancel the disciplinary action"""
+        self._check_discipline_manager()
         return self.write({'state': 'cancel'})
 
     def set_to_function(self):
         """Reset state to Draft"""
+        self._check_discipline_manager()
         return self.write({'state': 'draft'})
 
     def action_function(self):
         """Validate the disciplinary action"""
+        self._check_discipline_manager()
         for rec in self:
             if not rec.action_id:
                 raise ValidationError(_('You have to select an Action!'))
@@ -128,7 +148,10 @@ class DisciplinaryAction(models.Model):
 
     def explanation_function(self):
         """Submit employee explanation"""
+        self.check_access('write')
         for rec in self:
+            if rec.state != 'explain':
+                raise ValidationError(_('This disciplinary action is not waiting for an explanation.'))
             if not rec.explanation:
                 raise ValidationError(_('You must give an explanation!'))
-        return self.write({'state': 'submitted'})
+        return self.sudo().write({'state': 'submitted'})

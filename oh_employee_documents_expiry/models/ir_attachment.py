@@ -26,7 +26,7 @@ class IrAttachment(models.Model):
     doc_attach_rel = fields.Many2many('hr.employee.document',
                                       'doc_attachment_ids',
                                       'attach_id3', 'doc_id',
-                                      string="Attachment", invisible=1,
+                                      string="Attachment",
                                       help='This field allows you to associate'
                                            'HR employee documents with the '
                                            'record.')

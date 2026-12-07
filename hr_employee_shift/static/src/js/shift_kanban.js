@@ -1,4 +1,3 @@
-/** @odoo-module **/
 
 import { KanbanController } from "@web/views/kanban/kanban_controller";
 import { kanbanView } from "@web/views/kanban/kanban_view";

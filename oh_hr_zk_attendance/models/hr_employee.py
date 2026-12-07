@@ -26,8 +26,10 @@ class HrEmployee(models.Model):
                                 help="Give the biometric device id", copy=False)
     device_id = fields.Many2one('biometric.device.details', copy=False,
                                 readonly=True,
+                                groups='hr_attendance.group_hr_attendance_officer',
                                 help='The biometric device details')
     fingerprint_ids = fields.One2many('fingerprint.templates', 'employee_id',
+                                      groups='hr_attendance.group_hr_attendance_manager',
                                       help='Store finger print templates of '
                                            'an employee')
 

@@ -15,7 +15,6 @@
 #    GNU LESSER GENERAL PUBLIC LICENSE (LGPL v3) for more details.
 #
 #############################################################################
-from datetime import datetime
 from dateutil.relativedelta import relativedelta
 from odoo import api, fields, models
 from odoo.exceptions import UserError
@@ -103,12 +102,10 @@ class ReportHrPayrollCommunityReportContributionRegister(models.AbstractModel):
         contrib_registers = self.env["hr.contribution.register"].browse(
             register_ids
         )
-        date_from = data["form"].get("date_from", fields.Date.today())
+        today = fields.Date.context_today(self)
+        date_from = data["form"].get("date_from", today.replace(day=1))
         date_to = data["form"].get(
-            "date_to",
-            str(datetime.now() + relativedelta(months=+1, day=1, days=-1))[
-                :10
-            ],
+            "date_to", today + relativedelta(months=+1, day=1, days=-1)
         )
         lines_by_register = self._get_payslip_lines(
             register_ids, date_from, date_to

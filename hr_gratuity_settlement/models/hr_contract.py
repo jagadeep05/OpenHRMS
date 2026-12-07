@@ -96,7 +96,9 @@ class HrContract(models.Model):
                 start_date = (vals.get('contract_date_start') or
                               vals.get('date_start') or
                               vals.get('date_version'))
-                dtl = self.env['hr.training'].create([{
+                # sudo: probation records are system bookkeeping; employees
+                # only have read access to their own.
+                dtl = self.env['hr.training'].sudo().create([{
                     'employee_id': vals.get('employee_id'),
                     'start_date': start_date,
                     'end_date': vals.get('trial_date_end'),
@@ -107,29 +109,33 @@ class HrContract(models.Model):
 
     def write(self, vals):
         """function for checking stage changing and creating probation
-        record based on contract stage"""
-        if self.state == 'probation':
-            if vals.get('state') == 'open' and not self.is_approve:
-                raise UserError(_("You cannot change the status of non-approved"
-                                  " Contracts"))
-            if vals.get('state') in ('cancel', 'close', 'draft'):
-                raise UserError(
-                    _("You cannot change the status of non-approved Contrac.ts"))
-        training_dtl = self.env['hr.training'].search(
-            [('employee_id', '=', self.employee_id.id)])
-        if training_dtl:
-            return super().write(vals)
-        if not training_dtl:
-            if ((vals.get('trial_date_end') or self.trial_date_end) and
-                    (vals.get('state') == 'probation' or self.state == 'probation')):
+        record based on contract stage.
+
+        Must work on several records at once: Odoo 20 writes all versions of
+        a contract together (e.g. when registering a departure)."""
+        for version in self:
+            if version.state == 'probation':
+                if vals.get('state') == 'open' and not version.is_approve:
+                    raise UserError(_("You cannot change the status of non-approved"
+                                      " Contracts"))
+                if vals.get('state') in ('cancel', 'close', 'draft'):
+                    raise UserError(
+                        _("You cannot change the status of non-approved Contracts"))
+        # sudo: probation records are system bookkeeping (see create()).
+        Training = self.env['hr.training'].sudo()
+        for version in self:
+            if Training.search_count([('employee_id', '=', version.employee_id.id)]):
+                continue
+            end_date = vals.get('trial_date_end') or version.trial_date_end
+            in_probation = vals.get('state') == 'probation' or version.state == 'probation'
+            if end_date and in_probation:
                 start_date = (vals.get('contract_date_start') or
-                              self.contract_date_start or
-                              self.date_start or
-                              self.date_version)
-                end_date = vals.get('trial_date_end') or self.trial_date_end
-                if start_date and end_date:
-                    self.env['hr.training'].create([{
-                        'employee_id': self.employee_id.id,
+                              version.contract_date_start or
+                              version.date_start or
+                              version.date_version)
+                if start_date:
+                    Training.create([{
+                        'employee_id': version.employee_id.id,
                         'start_date': start_date,
                         'end_date': end_date,
                     }])

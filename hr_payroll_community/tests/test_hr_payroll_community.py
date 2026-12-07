@@ -52,8 +52,10 @@ class TestHrPayrollCommunity(TransactionCase):
             {
                 "wage": 4000.0,
                 "struct_id": cls.structure_base.id,
-                "date_start": cls.date_from - timedelta(days=60),
-                "date_end": cls.date_to + timedelta(days=60),
+                # date_start/date_end are non-stored computes in v20; the
+                # contract period lives in contract_date_start/_end.
+                "contract_date_start": cls.date_from - timedelta(days=60),
+                "contract_date_end": cls.date_to + timedelta(days=60),
                 "hra": 600.0,
                 "travel_allowance": 250.0,
                 "da": 150.0,
@@ -62,6 +64,26 @@ class TestHrPayrollCommunity(TransactionCase):
                 "other_allowance": 50.0,
             }
         )
+
+        # When hr_payroll_account_community is installed alongside, confirming
+        # a payslip posts a journal entry and needs accounts on the rules.
+        if "account_debit_id" in cls.env["hr.salary.rule"]._fields:
+            Account = cls.env["account.account"]
+            expense = Account.create({
+                "name": "Test Salary Expense",
+                "code": "TSALEXP",
+                "account_type": "expense",
+            })
+            payable = Account.create({
+                "name": "Test Salary Payable",
+                "code": "TSALPAY",
+                "account_type": "liability_payable",
+                "reconcile": True,
+            })
+            cls.env.ref("hr_payroll_community.hr_rule_basic").write({
+                "account_debit_id": expense.id,
+                "account_credit_id": payable.id,
+            })
 
     def test_01_salary_rule_category(self):
         """Test hr.salary.rule.category creation, hierarchy, and cycle constraint."""

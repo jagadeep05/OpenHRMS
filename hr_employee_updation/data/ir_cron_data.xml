@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <odoo>
-    <data>
+    <data noupdate="1">
         <!-- Scheduled action for Employee data expiration -->
         <record id="ir_cron_employee_data_reminder" model="ir.cron">
             <field name="name">HR Employee Data Expiration</field>

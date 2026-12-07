@@ -17,7 +17,7 @@
 #############################################################################
 {
     'name': 'Open HRMS Loan Accounting',
-    'version': '20.0.1.0.0',
+    'version': '20.0.1.0.1',
     'category': 'Human Resources',
     'summary': 'Open HRMS Loan Accounting',
     'description': """Create accounting entries for loan requests.""",
@@ -27,7 +27,8 @@
     'live_test_url': 'https://youtu.be/NFZfiHyn0-0',
     'website': "https://www.openhrms.com",
     'depends': [
-        'hr_payroll_community', 'hr', 'account', 'ohrms_loan',
+        'hr_payroll_community', 'hr_payroll_account_community', 'hr',
+        'account', 'ohrms_loan',
     ],
     'data': [
         'security/ir.access.csv',

@@ -44,12 +44,6 @@ class Settings(models.TransientModel):
             "order_menu", self.order_menu)
         self._update_menu_order(self.order_menu)
 
-    @api.onchange('order_menu')
-    def onchange_order_menu(self):
-        """Change order of menus"""
-        self._update_menu_order(self.order_menu)
-        return False
-
     def _update_menu_order(self, order_alphabetical):
         """Change order of root menus alphabetically or revert to original order"""
         menus = self.env['ir.ui.menu'].sudo().search([

@@ -41,8 +41,6 @@ class HrPayslip(models.Model):
             ], limit=1)
 
         res = []
-        uom_day = self.env.ref('product.product_uom_day', raise_if_not_found=False)
-        uom_hour = self.env.ref('product.product_uom_hour', raise_if_not_found=False)
 
         contracts_without_shifts = contracts.browse()
         
@@ -92,32 +90,38 @@ class HrPayslip(models.Model):
                         interval_data.append(
                             (interval,
                              was_on_leave_interval(contract.employee_id.id,
-                                                   interval[0], interval[1])))
+                                                   interval[0], interval[1]),
+                             calendar))
 
-            for interval, holiday in interval_data:
+            for interval, holiday, calendar in interval_data:
                 holidays |= holiday
                 hours = (interval[1] - interval[0]).total_seconds() / 3600.0
+                # Convert with that day's shift length (a 12h shift is one
+                # day, not 1.5), not a fixed 8-hour day.
+                days = hours / (calendar.hours_per_day or 8.0)
                 if holiday:
-                    if holiday.holiday_status_id.name in leaves:
-                        leaves[holiday.holiday_status_id.name]['number_of_hours'] += hours
+                    # Odoo 19+: hr.leave.holiday_status_id was replaced by
+                    # work_entry_type_id; group exactly like the base payroll.
+                    leave_type = holiday.work_entry_type_id
+                    leave_name = leave_type.name or _("Global Leaves")
+                    if leave_name in leaves:
+                        leaves[leave_name]['number_of_hours'] += hours
+                        leaves[leave_name]['number_of_days'] += days
                     else:
-                        leaves[holiday.holiday_status_id.name] = {
-                            'name': holiday.holiday_status_id.name,
+                        leaves[leave_name] = {
+                            'name': leave_name,
                             'sequence': 5,
-                            'code': holiday.holiday_status_id.code or 'GLOBAL',
-                            'number_of_days': 0.0,
+                            'code': leave_type.code or 'GLOBAL',
+                            'number_of_days': days,
                             'number_of_hours': hours,
                             'contract_id': contract.id,
                         }
                 else:
                     attendances['number_of_hours'] += hours
+                    attendances['number_of_days'] += days
                     
             leaves = [value for key, value in leaves.items()]
             for data in [attendances] + leaves:
-                data['number_of_days'] = uom_hour._compute_quantity(
-                    data['number_of_hours'], uom_day) \
-                    if uom_day and uom_hour \
-                    else data['number_of_hours'] / 8.0
                 res.append(data)
 
         # Inject amount into worked_day_dict for shift-based lines

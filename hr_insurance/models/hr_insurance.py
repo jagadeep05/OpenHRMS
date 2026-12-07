@@ -57,6 +57,11 @@ class HrInsurance(models.Model):
         "Lump-Sum Deducted", default=False, readonly=True, tracking=True,
         help="Indicates whether the deduction has been applied to a payslip",
     )
+    deduction_payslip_id = fields.Many2one(
+        'hr.payslip', string="Deducted on Payslip", readonly=True, copy=False,
+        help="Confirmed payslip that deducted this premium. Cancelling or "
+             "resetting that payslip makes the premium due again.",
+    )
     date_from = fields.Date(
         string='Date From', default=fields.Date.context_today,
         help="Start date", tracking=True,
@@ -117,6 +122,7 @@ class HrInsurance(models.Model):
             if rec.state == 'expired':
                 rec.date_from = fields.Date.today()
                 rec.is_deducted = False
+                rec.deduction_payslip_id = False
                 rec.state = 'active'
                 rec._compute_status()
 

@@ -17,7 +17,8 @@
 #############################################################################
 from datetime import timedelta
 from odoo import api, fields, models, _
-from odoo.exceptions import ValidationError
+from odoo.exceptions import AccessError, ValidationError
+from odoo.tools import plaintext2html
 
 
 class HrResignation(models.Model):
@@ -223,10 +224,9 @@ class HrResignation(models.Model):
         for rec in self:
             rec.is_settlement_date_reached = bool(rec.settlement_date and rec.settlement_date <= today)
 
-    @api.model
-    def create(self, vals):
+    @api.model_create_multi
+    def create(self, vals_list):
         """Override create to assign a sequence for the record(s)."""
-        vals_list = vals if isinstance(vals, list) else [vals]
         for v in vals_list:
             if v.get('name', _('New')) == _('New'):
                 v['name'] = self.env['ir.sequence'].next_by_code(
@@ -236,12 +236,41 @@ class HrResignation(models.Model):
                 if employee:
                     v['joined_date'] = employee.joining_date
 
-        return super(HrResignation, self).create(vals)
+        return super(HrResignation, self).create(vals_list)
+
+    # ------------------------------------------------------------------
+    # Server-side authorization. View ``groups`` only hide buttons; every
+    # workflow method below checks the caller's role itself.
+    # ------------------------------------------------------------------
+    def _is_hr_officer(self):
+        return self.env.su or self.env.user.has_group('hr.group_hr_user')
+
+    def _is_hr_manager(self):
+        return self.env.su or self.env.user.has_group('hr.group_hr_manager')
+
+    def _check_hr_officer(self):
+        if not self._is_hr_officer():
+            raise AccessError(_("Only HR officers can perform this action on resignations."))
+
+    def _check_hr_manager(self):
+        if not self._is_hr_manager():
+            raise AccessError(_("Only HR managers can perform this action on resignations."))
+
+    def write(self, vals):
+        if not self._is_hr_officer():
+            if 'state' in vals or 'settlement_state' in vals:
+                raise AccessError(_("You cannot change the status of a resignation directly."))
+            if any(rec.state != 'draft' for rec in self):
+                raise AccessError(_("Only draft resignation requests can be modified."))
+        return super().write(vals)
 
     def action_confirm_resignation(self):
         """ Method triggered by the 'Confirm' button to confirm the
         resignation request."""
-        for resignation in self:
+        self.check_access('write')
+        if any(rec.state != 'draft' for rec in self):
+            raise ValidationError(_("Only draft resignation requests can be confirmed."))
+        for resignation in self.sudo():
             if resignation.joined_date:
                 if (resignation.joined_date >=
                         resignation.expected_revealing_date):
@@ -272,27 +301,47 @@ class HrResignation(models.Model):
     def action_manager_approve(self):
         """ Method triggered by the Line Manager to approve the resignation."""
         for resignation in self:
-            resignation.state = 'manager_approved'
+            is_line_manager = resignation.sudo().employee_id.parent_id.user_id == self.env.user
+            if not (self._is_hr_officer() or is_line_manager):
+                raise AccessError(_("Only the employee's manager or HR can approve this resignation."))
+            if resignation.sudo().employee_id.user_id == self.env.user and not self.env.su:
+                raise AccessError(_("You cannot approve your own resignation."))
+            if resignation.state != 'confirm':
+                raise ValidationError(_("Only confirmed resignations can be approved by the manager."))
+            resignation.sudo().state = 'manager_approved'
 
     def action_cancel_resignation(self):
         """ Method triggered by the 'Cancel' button to cancel the resignation
             request."""
+        self.check_access('write')
         for resignation in self:
-            resignation.state = 'cancel'
+            if not self._is_hr_officer() and resignation.state not in ('draft', 'confirm'):
+                raise AccessError(_("Only HR can cancel a resignation that is already approved."))
+            resignation.sudo().state = 'cancel'
 
     def action_reject_resignation(self):
         """ Method triggered by the 'Reject' button to reject the
             resignation request."""
+        self._check_hr_officer()
         for resignation in self:
             resignation.state = 'cancel'
 
     def action_reset_to_draft(self):
         """ Method triggered by the 'Set to Draft' button to reset the
         resignation request to the 'draft' state."""
+        self._check_hr_manager()
         for resignation in self:
+            if resignation.state != 'cancel':
+                raise ValidationError(_("Only cancelled resignations can be reset to draft."))
             resignation.state = 'draft'
-            resignation.sudo().employee_id.write({
-                'active': True,
+            resignation._reset_employee_exit_flags()
+
+    def _reset_employee_exit_flags(self):
+        """Clear the resigned/fired flags set by this flow. The employee is
+        never archived before relieving, so their active state (which may
+        have been changed for another reason) is left untouched."""
+        for resignation in self:
+            resignation.employee_id.sudo().write({
                 'resigned': False,
                 'fired': False,
             })
@@ -300,6 +349,7 @@ class HrResignation(models.Model):
     def action_approve_resignation(self):
         """ Method triggered by the 'Approve' button to
                approve the resignation."""
+        self._check_hr_officer()
         for resignation in self:
             if (resignation.expected_revealing_date and
                     resignation.resign_confirm_date):
@@ -386,6 +436,7 @@ class HrResignation(models.Model):
 
     def action_compute_settlement(self):
         """ Compute the final settlement amount including pending salary, loans, and advances. """
+        self._check_hr_officer()
         for resignation in self:
             advance_recovery = 0.0
             loan_recovery = 0.0
@@ -418,9 +469,21 @@ class HrResignation(models.Model):
 
     def action_approve_settlement(self):
         """ Approve the final settlement computation and mark the state as settlement. """
+        self._check_hr_manager()
         for resignation in self:
             if resignation.clearance_progress < 100.0:
                 raise ValidationError(_("Cannot approve settlement until all clearance lines are cleared!"))
+            # With no clearance checklist configured the progress is 100%, so
+            # check unreturned company assets explicitly.
+            open_custodies = self.env['hr.custody'].sudo().search_count([
+                ('employee_id', '=', resignation.employee_id.id),
+                ('state', '=', 'approved'),
+            ])
+            if open_custodies:
+                raise ValidationError(_(
+                    "The employee still holds %s company asset(s) in custody. "
+                    "They must be returned before the settlement is approved.",
+                    open_custodies))
 
             # Payroll Integration: Create a Payslip for the final settlement
             date_to = resignation.settlement_date or resignation.expected_revealing_date or fields.Date.today()
@@ -477,39 +540,59 @@ class HrResignation(models.Model):
             resignation.settlement_state = 'approved'
 
     def action_relieve(self):
-        """ Relieve the employee by deactivating their user and employee records. """
+        """Relieve the employee through Odoo's core departure flow.
+
+        Odoo 20 stores departure data on ``hr.employee.departure`` (the
+        ``departure_*`` fields on the employee are related to it), so writing
+        them on the employee directly is silently lost. Creating the departure
+        and registering it lets core end the contract, archive the employee
+        and archive the linked user.
+        """
+        self._check_hr_manager()
+        today = fields.Date.context_today(self)
+        Departure = self.env['hr.employee.departure'].sudo()
+        default_reason = self.env['hr.departure.reason'].sudo().search([], limit=1)
         for resignation in self:
             if resignation.state != 'settlement' or resignation.settlement_state != 'approved':
                 raise ValidationError(_("Clearance and Settlement must be completed before relieving."))
 
-            resignation.state = 'relieved'
-            resignation.relieving_date = fields.Date.today()
+            employee = resignation.employee_id.sudo()
+            reason = resignation.reason_category_id or default_reason
+            departure_date = min(resignation.expected_revealing_date or today, today)
 
-            # Deactivate employee
-            resignation.sudo().employee_id.write({
-                'active': False,
-                'resign_date': resignation.expected_revealing_date,
-                'resigned': resignation.reason_category_id.name == 'Resigned',
-                'fired': resignation.reason_category_id.name == 'Fired',
-                'departure_reason_id': resignation.reason_category_id.id if resignation.reason_category_id else False,
-                'departure_date': resignation.relieving_date,
+            resignation.state = 'relieved'
+            resignation.relieving_date = today
+            employee.write({
+                'resign_date': departure_date,
+                'resigned': reason == self.env.ref(
+                    'hr.departure_resigned', raise_if_not_found=False),
+                'fired': reason == self.env.ref(
+                    'hr.departure_fired', raise_if_not_found=False),
             })
 
-            if resignation.employee_id.user_id:
-                resignation.sudo().employee_id.user_id.write({'active': False})
-                resignation.sudo().employee_id.write({'user_id': False})
+            departure = employee.departure_id
+            if not departure:
+                departure = Departure.create({
+                    'employee_id': employee.id,
+                    'departure_reason_id': reason.id,
+                    'dismissal_date': departure_date,
+                    'departure_date': departure_date,
+                    'action_date': today,
+                    'departure_description': plaintext2html(resignation.reason) if resignation.reason else False,
+                })
+            if not departure.apply_date:
+                departure.action_register()
 
     def action_withdraw(self):
         """ Withdraw the resignation request if the employee decides to stay. """
+        self.check_access('write')
         for resignation in self:
             if resignation.state == 'relieved':
                 raise ValidationError(_("Cannot withdraw a resignation that is already relieved."))
-            resignation.state = 'cancel'
-            resignation.sudo().employee_id.write({
-                'active': True,
-                'resigned': False,
-                'fired': False,
-            })
+            if not self._is_hr_officer() and resignation.state in ('settlement',):
+                raise AccessError(_("Please contact HR to withdraw a resignation after settlement."))
+            resignation.sudo().state = 'cancel'
+            resignation._reset_employee_exit_flags()
 
     @api.model
     def update_employee_status(self):

@@ -33,10 +33,13 @@ class ResConfigSettings(models.TransientModel):
                                  string='Travel Expense Account',
                                  help='Set the default expense account',
                                  config_parameter='hr_vacation_mngmt.expense_id')
-    default_leave_salary = fields.Selection([('0', 'Basic'),
+    leave_salary_type = fields.Selection([('0', 'Basic'),
                                              ('1', 'Gross')],
                                             string='Leave Salary',
-                                            default_model='hr.leave',
+                                            # Stored only as a system parameter:
+                                            # with default_model too, v20 saves it
+                                            # as an ir.default and the parameter
+                                            # read by payroll never changes.
                                             config_parameter='hr_vacation_mngmt.default_leave_salary',
                                             help='Set the default leave salary'
                                                  ' of employee.')

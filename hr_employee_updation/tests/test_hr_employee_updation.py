@@ -131,6 +131,38 @@ class TestHrEmployeeUpdation(TransactionCase):
 
         self.assertEqual(new_mail_count, initial_mail_count + 2)
 
+    def test_04b_expiry_reminder_window_and_once(self):
+        """A late cron still reminds, but only once per expiry date."""
+        today = fields.Date.today()
+        self.env['ir.config_parameter'].sudo().set_int(
+            'hr_employee_updation.id_expiry_days', 14)
+        # Inside the window but not exactly on "expiry - 14 days".
+        self.employee.write({
+            'id_expiry_date': today + timedelta(days=5),
+            'passport_expiration_date': False,
+        })
+        mails = self.env['mail.mail']
+        before = mails.search_count([])
+        self.employee.expiry_mail_reminder()
+        self.assertEqual(mails.search_count([]), before + 1)
+        self.employee.expiry_mail_reminder()
+        self.assertEqual(mails.search_count([]), before + 1,
+                         "The reminder must not be sent twice")
+        # A renewed document gets a new reminder when it is due again.
+        self.employee.id_expiry_date = today + timedelta(days=3)
+        self.employee.expiry_mail_reminder()
+        self.assertEqual(mails.search_count([]), before + 2)
+
+    def test_04c_reminder_body_is_escaped(self):
+        """Employee names are escaped in the reminder mail."""
+        self.employee.write({
+            'name': '<b>Bold</b> Name',
+            'id_expiry_date': fields.Date.today() + timedelta(days=3),
+        })
+        self.employee.action_send_manual_reminder_id()
+        mail = self.env['mail.mail'].search([], order='id desc', limit=1)
+        self.assertIn('&lt;b&gt;Bold&lt;/b&gt;', mail.body_html)
+
     def test_06_res_config_settings(self):
         """Test configuration settings for ID and Passport lead days."""
         settings = self.env['res.config.settings'].create({

@@ -15,7 +15,6 @@
 #    GNU LESSER GENERAL PUBLIC LICENSE (LGPL v3) for more details.
 #
 #############################################################################
-from werkzeug.exceptions import NotFound
 from odoo import fields, http
 from odoo.addons.portal.controllers.portal import CustomerPortal, \
     pager as portal_pager
@@ -35,19 +34,6 @@ class UserPortal(CustomerPortal):
             return 'employee.verification', [('state', '=', 'assign'), ('agency_id', '=', partner.id)], 'sudo'
         return super()._prepare_portal_counter_values(counter)
 
-    def _prepare_home_portal_values(self, counters):
-        """Inherit the method _prepare_home_portal_values to add the
-        verification_count into the values"""
-        values = super()._prepare_home_portal_values(counters)
-        if 'verification_count' in counters:
-            partner = request.env.user.partner_id
-            employee_records = request.env[
-                'employee.verification'].sudo().search(
-                ['&', ('state', '=', 'assign'), ('agency_id', '=', partner.id)])
-            verification_count = len(employee_records)
-            values['verification_count'] = verification_count
-        return values
-
     @http.route(['/my/records', '/my/records/page/<int:page>'], type='http',
                 auth="user", website=True)
     def portal_my_records(self, page=1, date_begin=None, date_end=None,
@@ -56,8 +42,8 @@ class UserPortal(CustomerPortal):
         assigned for the current agency"""
         partner = request.env.user.partner_id
         domain = [('state', '=', 'assign'), ('agency_id', '=', partner.id)]
-        verification_count = request.env[
-            'employee.verification'].sudo().search_count(domain)
+        Verification = request.env['employee.verification'].sudo()
+        verification_count = Verification.search_count(domain)
         pager = portal_pager(
             url="/my/records",
             url_args={'date_begin': date_begin, 'date_end': date_end,
@@ -65,14 +51,11 @@ class UserPortal(CustomerPortal):
             total=verification_count,
             page=page,
             step=self._items_per_page)
-        employee_records = request.env['employee.verification'].sudo().search(
-            domain,
-            order='id desc',
-            limit=self._items_per_page,
-            offset=pager['offset'])
+        employee_records = Verification.search(
+            domain, limit=self._items_per_page, offset=pager['offset'])
         values = {
             'date': date_begin,
-            'records': employee_records,
+            'records': employee_records.sudo(),
             'page_name': 'employee',
             'pager': pager,
             'default_url': '/my/records',
@@ -80,15 +63,30 @@ class UserPortal(CustomerPortal):
         }
         return request.render("employee_background.portal_my_records", values)
 
+    def _get_agency_verification(self, verification_id):
+        """Return the verification only if it is assigned to the logged-in
+        agency and still waiting for its report; otherwise an empty record.
+        Records are read with sudo (agencies are portal users), so this
+        ownership check is the only access control and must not be skipped."""
+        Verification = request.env['employee.verification'].sudo()
+        try:
+            verification = Verification.browse(int(verification_id)).exists()
+        except (TypeError, ValueError):
+            return Verification
+        partner = request.env.user.partner_id.commercial_partner_id
+        if (not verification or verification.state != 'assign'
+                or verification.agency_id.commercial_partner_id != partner):
+            return Verification
+        return verification
+
     @http.route(['/my/details/<int:order>'], type='http', auth="user",
                 website=True)
     def portal_record_page(self, order=None):
         """Method portal_record_page to return the current employee
         verification record"""
-        data = request.env['employee.verification'].sudo().browse(order)
-        partner = request.env.user.partner_id
-        if not data.exists() or data.agency_id != partner:
-            raise NotFound()
+        data = self._get_agency_verification(order)
+        if not data:
+            return request.redirect('/my')
         values = {
             'page_name': 'employee_details',
             'records': data,
@@ -97,16 +95,13 @@ class UserPortal(CustomerPortal):
         return request.render("employee_background.portal_record_page", values)
 
     @http.route(['/my/verification/submit', '/my/records/submit'],
-                type='http', auth="user", website=True, methods=['POST'],
-                csrf=True)
+                type='http', auth="user", website=True, methods=['POST'])
     def portal_order_report(self, **kw):
         """Method portal_order_report to process agency submission when the
         background verification has been completed for the employee candidate."""
-        employee = request.env['employee.verification'].sudo().browse(
-            int(kw['employee_token']))
-        partner = request.env.user.partner_id
-        if not employee.exists() or employee.agency_id != partner:
-            raise NotFound()
+        employee = self._get_agency_verification(kw.get('employee_token'))
+        if not employee:
+            raise AccessError(request.env._("You are not allowed to submit this verification."))
         if kw.get('description') or kw.get('attachment', False):
             if kw.get('description'):
                 employee.description_by_agency = kw['description']
@@ -125,6 +120,8 @@ class UserPortal(CustomerPortal):
                 employee.agency_attachment_ids = [
                     fields.Command.link(attachment_id.id)]
             employee.state = 'submit'
+            # Revoke the agency's download links to the candidate's resumes.
+            employee.resume_ids.sudo().write({'access_token': False})
             values = {
                 'page_name': 'employee_submit',
             }

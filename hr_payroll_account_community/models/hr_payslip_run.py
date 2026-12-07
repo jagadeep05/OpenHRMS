@@ -30,9 +30,12 @@ class HrPayslipRun(models.Model):
                                  string='Salary Journal',
                                  required=True, help="Journal associated with "
                                                      "the record",
+                                 check_company=True,
+                                 domain="[('type', '=', 'general'), ('company_id', '=', company_id)]",
                                  default=lambda self: self.env[
                                      'account.journal'].search(
-                                     [('type', '=', 'general')],
+                                     [('type', '=', 'general'),
+                                      ('company_id', '=', self.env.company.id)],
                                      limit=1))
     move_count = fields.Integer(compute='_compute_move_count', string='Journal Entries')
     payment_count = fields.Integer(compute='_compute_payment_count', string='Payments')
@@ -41,13 +44,6 @@ class HrPayslipRun(models.Model):
         """Compute the total number of payments linked to this payslip run."""
         for run in self:
             run.payment_count = self.env['account.payment'].search_count([('memo', 'in', run.slip_ids.mapped('number'))])
-
-    def action_register_payment(self):
-        """Register payments sequentially for all confirmed payslips in the run."""
-        self.ensure_one()
-        for slip in self.slip_ids.filtered(lambda s: s.state == 'done'):
-            slip.action_register_payment()
-        return True
 
     def action_open_payments(self):
         """Open the tree view displaying all payments associated with this run's payslips."""

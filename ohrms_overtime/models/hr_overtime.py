@@ -17,7 +17,7 @@
 #############################################################################
 from dateutil import relativedelta
 from odoo import api, fields, models, _
-from odoo.exceptions import UserError, ValidationError
+from odoo.exceptions import AccessError, UserError, ValidationError
 from odoo.addons.resource.models.utils import HOURS_PER_DAY
 
 
@@ -72,7 +72,7 @@ class HrOvertime(models.Model):
                                       store=True,
                                       help="User currently logged in.")
     is_current_user = fields.Boolean(
-        'Current User',
+        'Is Current User',
         compute='_compute_is_current_user',
         help="Boolean field indicating whether the current user is "
              "associated with the overtime request.")
@@ -163,11 +163,11 @@ class HrOvertime(models.Model):
                                      required=True,
                                      help="Type of duration for the overtime "
                                           "request")
-    cash_hrs_amount = fields.Float(string='Overtime Amount',
+    cash_hrs_amount = fields.Float(string='Overtime Amount (Hours)',
                                    compute='_compute_cash_amount',
                                    store=True, readonly=False,
                                    help="Amount for overtime based on hours")
-    cash_day_amount = fields.Float(string='Overtime Amount',
+    cash_day_amount = fields.Float(string='Overtime Amount (Days)',
                                    compute='_compute_cash_amount',
                                    store=True, readonly=False,
                                    help="Amount for overtime based on days")
@@ -241,8 +241,25 @@ class HrOvertime(models.Model):
         """Alias for backward compatibility."""
         self._compute_cash_amount()
 
+    def _is_overtime_officer(self):
+        return self.env.su or self.env.user.has_group('hr_holidays.group_hr_holidays_user')
+
+    def _check_overtime_officer(self):
+        """Server-side guard: view ``groups`` only hide buttons."""
+        if not self._is_overtime_officer():
+            raise AccessError(_("Only Time Off officers can approve or refuse overtime requests."))
+
+    def write(self, vals):
+        if not self._is_overtime_officer():
+            if 'state' in vals or any(rec.state != 'draft' for rec in self):
+                raise AccessError(_("Only draft overtime requests can be modified."))
+        return super().write(vals)
+
     def action_submit_to_finance(self):
         """Submit the overtime request for finance approval."""
+        self.check_access('write')
+        if any(rec.state != 'draft' for rec in self):
+            raise UserError(_("Only draft overtime requests can be submitted."))
         return self.sudo().write({
             'state': 'f_approve'
         })
@@ -250,7 +267,10 @@ class HrOvertime(models.Model):
     def action_approve(self):
         """Approve the overtime request and create a leave record if the type
         is 'leave'"""
+        self._check_overtime_officer()
         for rec in self:
+            if rec.employee_id.user_id == self.env.user and not self.env.su:
+                raise AccessError(_("You cannot approve your own overtime request."))
             if not rec.overtime_type_id:
                 raise UserError(_("Please select an Overtime Type before approving."))
 
@@ -268,9 +288,11 @@ class HrOvertime(models.Model):
                         'number_of_days': rec.days_no_tmp,
                         'notes': rec.desc,
                         'employee_id': rec.employee_id.id,
-                        'state': 'confirm',
+                        # Comp time is earned from the overtime day on and
+                        # stays usable afterwards (an allocation limited to
+                        # the overtime period itself could never be used).
                         'date_from': date_from,
-                        'date_to': date_to,
+                        'date_to': False,
                     }
                 else:
                     day_hour = rec.days_no_tmp / HOURS_PER_DAY
@@ -280,11 +302,16 @@ class HrOvertime(models.Model):
                         'number_of_days': day_hour,
                         'notes': rec.desc,
                         'employee_id': rec.employee_id.id,
-                        'state': 'confirm',
+                        # Comp time is earned from the overtime day on and
+                        # stays usable afterwards (an allocation limited to
+                        # the overtime period itself could never be used).
                         'date_from': date_from,
-                        'date_to': date_to,
+                        'date_to': False,
                     }
                 holiday = self.env['hr.leave.allocation'].sudo().create(holiday_vals)
+                # The overtime was approved by a Time Off officer just now:
+                # approve the comp-time allocation in the same step.
+                holiday._action_validate()
                 vals['leave_id'] = holiday.id
             elif rec.overtime_type_id.type == 'cash':
                 if not rec.contract_id:
@@ -301,6 +328,7 @@ class HrOvertime(models.Model):
 
     def action_reject(self):
         """Set the state of the overtime request to 'refused'."""
+        self._check_overtime_officer()
         self.write({'state': 'refused'})
 
     @api.constrains('date_from', 'date_to')
@@ -327,7 +355,7 @@ class HrOvertime(models.Model):
         for vals in vals_list:
             if vals.get('name', _('New')) in (_('New'), '/'):
                 vals['name'] = self.env['ir.sequence'].next_by_code('hr.overtime') or _('New')
-        return super(HrOvertime, self.sudo()).create(vals_list)
+        return super().create(vals_list)
 
     def unlink(self):
         """Unlink the overtime request, preventing deletion if it's not in

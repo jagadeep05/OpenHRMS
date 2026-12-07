@@ -18,4 +18,5 @@
 from . import hr_appraisal
 from . import hr_appraisal_stages
 from . import survey_user_input
+from . import survey_survey
 from . import res_groups

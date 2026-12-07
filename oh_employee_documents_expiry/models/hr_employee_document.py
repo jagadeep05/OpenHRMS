@@ -15,7 +15,7 @@
 #    GNU LESSER GENERAL PUBLIC LICENSE (LGPL v3) for more details.
 #
 #############################################################################
-from datetime import date, timedelta
+from datetime import timedelta
 from odoo import api, fields, models, _
 from odoo.exceptions import UserError
 
@@ -39,9 +39,13 @@ class HrEmployeeDocument(models.Model):
                               help="Description of the documents.")
     expiry_date = fields.Date(string='Expiry Date', copy=False,
                               help="Expiry date of the documents.")
-    employee_ref_id = fields.Many2one('hr.employee', invisible=1,
+    employee_ref_id = fields.Many2one('hr.employee',
                                       copy=False,
                                       help='Specify the employee name.')
+    company_id = fields.Many2one('res.company',
+                                 related='employee_ref_id.company_id',
+                                 store=True, index=True,
+                                 help="Company of the employee.")
     doc_attachment_ids = fields.Many2many('ir.attachment',
                                           'doc_attach_rel',
                                           'doc_id', 'attach_id3',
@@ -150,88 +154,75 @@ class HrEmployeeDocument(models.Model):
 
 
 
+    def _send_expiry_mail(self):
+        """Queue the expiry reminder for each document whose employee has a
+        work email, and log it on the document."""
+        template = self.env.ref(
+            'oh_employee_documents_expiry.mail_template_document_expiry_reminder',
+            raise_if_not_found=False)
+        if not template:
+            return
+        today = fields.Date.context_today(self)
+        for record in self:
+            if not record.employee_ref_id.work_email:
+                continue
+            record.with_context(today=today).message_post_with_source(
+                template, subtype_xmlid='mail.mt_note')
+            template.sudo().with_context(today=today).send_mail(record.id)
+
+    def _get_expiry_activity_user(self):
+        """User responsible for following up an expiring document."""
+        self.ensure_one()
+        employee = self.employee_ref_id.sudo()
+        return (employee.parent_id.user_id or employee.hr_responsible_id
+                or employee.user_id
+                or self.env.ref('base.user_admin', raise_if_not_found=False))
+
     def mail_reminder(self):
-        """Sending document expiry notification to employees."""
-        # Automatically expire documents whose expiry date has passed
+        """Cron: expire overdue documents and send expiry reminders."""
+        today = fields.Date.context_today(self)
         expired_documents = self.search([
-            ('expiry_date', '<', fields.Date.today()),
+            ('expiry_date', '<', today),
             ('state', 'in', ['draft', 'active'])
         ])
         if expired_documents:
             expired_documents.action_expired()
 
-        for record in self.search([('expiry_date', '!=', False), ('state', 'in', ['draft', 'active', 'expired'])]):
-            exp_date = fields.Date.from_string(record.expiry_date)
+        activity_type = self.env.ref(
+            'oh_employee_documents_expiry.mail_activity_data_document_expiry',
+            raise_if_not_found=False)
+        for record in self.search([('expiry_date', '!=', False),
+                                   ('state', 'in', ['draft', 'active', 'expired'])]):
+            exp_date = record.expiry_date
             days_before = timedelta(days=record.before_days or 0)
-            is_expiry_today = fields.Date.today() == exp_date
+            is_expiry_today = today == exp_date
             is_notification_day = any([
                 record.notification_type == 'single' and is_expiry_today,
-                record.notification_type == 'multi' and (fields.Date.today() == exp_date - days_before or is_expiry_today),
-                record.notification_type == 'everyday' and fields.Date.today() >= exp_date - days_before and fields.Date.today() <= exp_date,
-                record.notification_type == 'everyday_after' and fields.Date.today() >= exp_date and fields.Date.today() <= exp_date + days_before,
-                not record.notification_type and fields.Date.today() == exp_date - timedelta(days=7),
+                record.notification_type == 'multi' and (today == exp_date - days_before or is_expiry_today),
+                record.notification_type == 'everyday' and exp_date - days_before <= today <= exp_date,
+                record.notification_type == 'everyday_after' and exp_date <= today <= exp_date + days_before,
+                not record.notification_type and today == exp_date - timedelta(days=7),
             ])
-            if is_notification_day:
-                employee_name = record.employee_ref_id.name
-                document_name = record.name
-                expiry_date_str = str(record.expiry_date)
-                mail_content = (
-                    f"Hello {employee_name},<br>Your Document {document_name} "
-                    f"is going to expire on {expiry_date_str}. "
-                    "Please renew it before the expiry date."
-                )
-                subject = _('Document-%s Expired On %s') % (
-                    document_name, expiry_date_str)
-                main_content = {
-                    'subject': subject,
-                    'author_id': self.env.user.partner_id.id,
-                    'body_html': mail_content,
-                    'email_to': record.employee_ref_id.work_email,
-                }
-                self.env['mail.mail'].create(main_content).send()
-                
-                manager_id = record.employee_ref_id.parent_id.user_id.id or record.employee_ref_id.user_id.id or 2
-                record.activity_schedule(
-                    'mail.mail_activity_data_todo',
-                    summary=_('Document Expiry: %s - %s') % (record.employee_ref_id.name, record.document_type_id.name),
-                    note=_('Please review the expiring document (%s).') % record.name,
-                    user_id=manager_id,
-                    date_deadline=record.expiry_date
-                )
+            if not is_notification_day:
+                continue
+            record._send_expiry_mail()
+            # One open follow-up activity per document is enough.
+            if activity_type and not record.activity_ids.filtered(
+                    lambda a: a.activity_type_id == activity_type):
+                user = record._get_expiry_activity_user()
+                if user:
+                    record.activity_schedule(
+                        activity_type_id=activity_type.id,
+                        summary=_('Document Expiry: %s - %s') % (
+                            record.employee_ref_id.name, record.document_type_id.name or ''),
+                        note=_('Please review the expiring document (%s).') % record.name,
+                        user_id=user.id,
+                        date_deadline=record.expiry_date)
 
     def action_send_manual_reminder(self):
         """Manually send document expiry notification to the employee."""
-        for record in self:
-            if not record.expiry_date:
-                continue
-            employee_name = record.employee_ref_id.name
-            document_name = record.name
-            expiry_date_str = str(record.expiry_date)
-            mail_content = (
-                f"Hello {employee_name},<br>This is a reminder that your Document {document_name} "
-                f"is going to expire on {expiry_date_str}. "
-                "Please renew it before the expiry date."
-            )
-            subject = _('Reminder: Document-%s Expiring On %s') % (
-                document_name, expiry_date_str)
-            main_content = {
-                'subject': subject,
-                'author_id': self.env.user.partner_id.id,
-                'body_html': mail_content,
-                'email_to': record.employee_ref_id.work_email,
-            }
-            self.env['mail.mail'].create(main_content).send()
+        self.filtered('expiry_date')._send_expiry_mail()
         return True
-
-    @api.constrains('expiry_date')
-    def _check_expiry_date(self):
-        """This method is called as a constraint whenever the 'expiry_date'
-         field of an 'hr.employee.document' record is modified."""
-        for rec in self:
-            if rec.expiry_date:
-                exp_date = fields.Date.from_string(rec.expiry_date)
-                if exp_date < date.today():
-                    raise UserError(_('Your Document Is Expired.'))
 
     def action_open_employee(self):
         """ Opens the linked employee's profile. """

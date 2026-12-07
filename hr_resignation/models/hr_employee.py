@@ -39,10 +39,10 @@ class HrEmployee(models.Model):
 class HrEmployeePublic(models.Model):
     """
     Extends 'hr.employee.public' so that normal employees can read employee
-    joining_date and id_expiry_date without triggering Odoo 20 private field AccessError.
+    joining_date without triggering Odoo 20 private field AccessError.
     """
     _inherit = 'hr.employee.public'
 
     joining_date = fields.Date(related='employee_id.joining_date', string='Joining Date', readonly=True, compute_sudo=True)
-    id_expiry_date = fields.Date(related='employee_id.id_expiry_date', string='Expiry Date', readonly=True, compute_sudo=True)
+
 

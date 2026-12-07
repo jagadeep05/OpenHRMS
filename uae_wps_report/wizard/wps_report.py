@@ -144,9 +144,13 @@ class WpsReport(models.TransientModel):
 
     def get_data(self, start, end):
         """Retrieve data for the given date range using ORM search."""
+        # Only confirmed payslips of the current company go into the WPS file
+        # (no drafts, cancelled slips or other companies' employees).
         slips = self.env['hr.payslip'].search([
             ('date_from', '<=', start),
             ('date_to', '>=', end),
+            ('state', 'in', ('done', 'paid')),
+            ('company_id', '=', self.env.company.id),
         ])
         if not slips:
             return False
@@ -173,6 +177,8 @@ class WpsReport(models.TransientModel):
             ('employee_id', '=', emp_id),
             ('date_from', '<=', end),
             ('date_to', '>=', start),
+            ('state', 'in', ('done', 'paid')),
+            ('company_id', '=', self.env.company.id),
         ], limit=1)
         if not slip:
             return 0
@@ -194,6 +200,7 @@ class WpsReport(models.TransientModel):
         """Calculate the total number of leaves taken."""
         leaves = self.env['hr.leave'].search([
             ('employee_id', '=', emp_id),
+            ('state', '=', 'validate'),
             ('date_from', '>=', start),
             ('date_to', '<=', end),
         ])
@@ -249,7 +256,7 @@ class WpsReport(models.TransientModel):
         date_str = str(lines.get('date', ''))
         creation_date = date_str.split(' ')[0].split('T')[0] if date_str else ''
         sheet.write_row(length, 1, [
-            company.company_registry or '',
+            company.employer_id or '',
             company_routing,
             creation_date or lines.get('date', '')], format0)
         time_part = date_str.split('T')[1] if 'T' in date_str else date_str.split(' ')[1] if ' ' in date_str else '00:00:00'

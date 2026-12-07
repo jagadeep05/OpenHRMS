@@ -15,7 +15,7 @@
                         <span style="color: orangered;" invisible="test_module_hr_custody == False">
                             Module is not Present in Your Repository.
                             <br/>
-                            <a href="https://www.odoo.com/apps/modules/17.0/hr_custody/" class="badge text-bg-primary oe_inline o_enterprise_label" target="_blank">
+                            <a href="https://apps.odoo.com/apps/modules/20.0/hr_custody/" class="badge text-bg-primary oe_inline o_enterprise_label" target="_blank">
                                     Get This App
                             </a>
                         </span>
@@ -27,7 +27,7 @@
                         <span style="color: orangered;" invisible="test_module_hr_insurance == False">
                             Module is not Present in Your Repository.
                             <br/>
-                            <a href="https://www.odoo.com/apps/modules/17.0/hr_insurance/" class="badge text-bg-primary oe_inline o_enterprise_label" target="_blank">
+                            <a href="https://apps.odoo.com/apps/modules/20.0/hr_insurance/" class="badge text-bg-primary oe_inline o_enterprise_label" target="_blank">
                                     Get This App
                             </a>
                         </span>
@@ -39,7 +39,7 @@
                         <span style="color: orangered;" invisible="test_module_oh_hr_lawsuit_management == False">
                             Module is not Present in Your Repository.
                             <br/>
-                            <a href="https://www.odoo.com/apps/modules/17.0/oh_hr_lawsuit_management/" class="badge text-bg-primary oe_inline o_enterprise_label" target="_blank">
+                            <a href="https://apps.odoo.com/apps/modules/20.0/oh_hr_lawsuit_management/" class="badge text-bg-primary oe_inline o_enterprise_label" target="_blank">
                                     Get This App
                             </a>
                         </span>
@@ -51,7 +51,7 @@
                         <span style="color: orangered;" invisible="test_module_hr_resignation == False">
                             Module is not Present in Your Repository.
                             <br/>
-                            <a href="https://www.odoo.com/apps/modules/17.0/hr_resignation/" class="badge text-bg-primary oe_inline o_enterprise_label" target="_blank">
+                            <a href="https://apps.odoo.com/apps/modules/20.0/hr_resignation/" class="badge text-bg-primary oe_inline o_enterprise_label" target="_blank">
                                     Get This App
                             </a>
                         </span>
@@ -63,7 +63,7 @@
                         <span style="color: orangered;" invisible="test_module_oh_hr_zk_attendance == False">
                             Module is not Present in Your Repository.
                             <br/>
-                            <a href="https://www.odoo.com/apps/modules/17.0/oh_hr_zk_attendance/" class="badge text-bg-primary oe_inline o_enterprise_label" target="_blank">
+                            <a href="https://apps.odoo.com/apps/modules/20.0/oh_hr_zk_attendance/" class="badge text-bg-primary oe_inline o_enterprise_label" target="_blank">
                                     Get This App
                             </a>
                         </span>
@@ -78,8 +78,8 @@
         <field name="model">res.config.settings</field>
         <field name="inherit_id" ref="hr_leave_request_aliasing.res_config_settings_view_form"/>
         <field name="arch" type="xml">
-            <xpath expr="//app[@data-key='hr_leave_request_aliasing']" position="inside">
-                <block title="Advanced Features" name="advanced_features">
+            <xpath expr="//block[@id='hr_leave_email_alias']" position="after">
+                <block title="Advanced Leave Features" name="advanced_leave_features">
                     <setting id="module_hr_employee_shift"
                              help="Manage different type of shifts">
                         <field name="module_hr_employee_shift" on_change="1" string="Employee Shift"/>
@@ -87,7 +87,7 @@
                         <span style="color: orangered;" invisible="test_module_hr_employee_shift == False">
                             Module is not Present in Your Repository.
                             <br/>
-                            <a href="https://www.odoo.com/apps/modules/17.0/hr_employee_shift/" class="badge text-bg-primary oe_inline o_enterprise_label" target="_blank">
+                            <a href="https://apps.odoo.com/apps/modules/20.0/hr_employee_shift/" class="badge text-bg-primary oe_inline o_enterprise_label" target="_blank">
                                     Get This App
                             </a>
                         </span>
@@ -99,7 +99,7 @@
                         <span style="color: orangered;" invisible="test_module_hr_vacation_mngmt == False">
                             Module is not Present in Your Repository.
                             <br/>
-                            <a href="https://www.odoo.com/apps/modules/17.0/hr_vacation_mngmt/" class="badge text-bg-primary oe_inline o_enterprise_label" target="_blank">
+                            <a href="https://apps.odoo.com/apps/modules/20.0/hr_vacation_mngmt/" class="badge text-bg-primary oe_inline o_enterprise_label" target="_blank">
                                     Get This App
                             </a>
                         </span>
@@ -115,20 +115,11 @@
         <field name="inherit_id" ref="base.res_config_settings_view_form"/>
         <field name="arch" type="xml">
             <xpath expr="//block[@id='discuss']" position="after">
-                <h2>Menu Management</h2>
-                <div class="row mt16 o_settings_container" title="Menu Management">
-                    <div class="col-xs-12 col-md-6 o_setting_box">
-                        <div class="o_setting_left_pane">
-                            <field name="order_menu"/>
-                        </div>
-                        <div class="o_setting_right_pane">
-                            <label for="order_menu"/>
-                            <div class="text-muted">
-                                Menu With Alphabetic Order
-                            </div>
-                        </div>
-                    </div>
-                </div>
+                <block title="Menu Management" name="ohrms_menu_management">
+                    <setting id="ohrms_order_menu" help="Menu With Alphabetic Order">
+                        <field name="order_menu"/>
+                    </setting>
+                </block>
             </xpath>
         </field>
     </record>

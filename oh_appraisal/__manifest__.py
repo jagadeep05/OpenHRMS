@@ -17,7 +17,7 @@
 #############################################################################
 {
     'name': "Open HRMS Employee Appraisal",
-    'version': '20.0.1.0.0',
+    'version': '20.0.1.0.1',
     'category': 'Human Resources',
     'summary': """Roll out appraisal plans and get the best of your workforce""",
     'description': """This app is a powerful and versatile tool that can help 
@@ -33,6 +33,7 @@
         'security/oh_appraisal_groups.xml',
         'security/ir.access.csv',
         'data/hr_appraisal_stages_data.xml',
+        'data/mail_template_data.xml',
         'views/appraisal_templates.xml',
         'views/survey_user_input_views.xml',
         'views/hr_appraisal_views.xml',
@@ -43,7 +44,7 @@
         'data/hr_appraisal_demo.xml',
     ],
     'images': ["static/description/banner.jpg"],
-    'license': "AGPL-3",
+    'license': 'LGPL-3',
     'installable': True,
     'auto_install': False,
     'application': False,
