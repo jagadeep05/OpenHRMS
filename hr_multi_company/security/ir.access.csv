@@ -1,0 +1,8 @@
+id,name,model_id,group_id/id,operation,domain
+hr_salary_rule_company,Salary rules of my Company,hr.salary.rule,,crud,"[('company_id', 'in', company_ids + [False])]"
+hr_payroll_structure_company,Salary structures of my Company,hr.payroll.structure,,crud,"[('company_id', 'in', company_ids + [False])]"
+hr_payslip_company,Payslips of my Company,hr.payslip,,crud,"[('company_id', 'in', company_ids + [False])]"
+hr_payslip_run_company,Payslip batches of my Company,hr.payslip.run,,crud,"[('company_id', 'in', company_ids + [False])]"
+hr_salary_rule_category_company,Salary Category of my Company,hr.salary.rule.category,,crud,"[('company_id', 'in', company_ids + [False])]"
+hr_contribution_register_company,Contribution Registers of my Company,hr.contribution.register,,crud,"[('company_id', 'in', company_ids + [False])]"
+hr_attendance_company,Attendance of my Company,hr.attendance,,crud,"[('company_id', 'in', company_ids + [False])]"
